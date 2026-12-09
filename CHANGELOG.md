@@ -1,0 +1,9 @@
+# Changelog
+
+## 0.0.1
+- Initial port of PES 13: OTPE to **SP Football Life 2027** (Fox Engine / Sider 7).
+- **Stealer tab**: steal/import squads, starting XI, emblems, and kits from another FL/PES 2021 installation, FL Mod Studio unpacked tables, or WEPES Option File (`.ted` + `.png`) directly into FL 2027 (`livecpk\FLOTPE`, Sider `content\kits`, and `EDIT00000000`), including single-team and whole-league steal.
+- **Kits tab**: 2048×2048 FTEX Kit Studio with 2D front/back preview, interactive 3D viewer, Blender 4/5 3D paint integration, Photo-to-Kit generator, Sider `config.txt` editor (collar, model, name/number placement), and Sider Kitserver installer.
+- **Faces tab**: Fox Engine face browser (`livecpk` + `01_smkdb_fa*.cpk`), FPK (`foxfpk`) + FTEX (`face_bsm_alp.ftex`) inspector/preview, and Photo-to-Face texture baker with non-destructive `livecpk\FLOTPE` installation.
+- **Daily Updater tab**: live squad & lineup updates from FotMob, Transfermarkt, or AI JSON prompt/import, native PES 2021/FL 25-ability OVR estimator, tactical pitch dry-run preview, and safe saving to `livecpk\FLOTPE` + `EDIT00000000`.
+- **Commentary tab**: CRI ACB (`@UTF`) + AWB (`AFS2`) commentary & callnames browser (`dt41_eng_all.cpk`), non-destructive `livecpk\FLOTPE` audio clip replacement, and `Player.bin` callname ID editor (`+0x04`).

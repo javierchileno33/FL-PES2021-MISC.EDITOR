@@ -1,0 +1,550 @@
+"""Stealer engine: steal squads, emblems, and kits from WEPES (.ted/.png) or another FL/PES 2021 into FL 2027."""
+
+from dataclasses import dataclass, field
+import os
+import re
+import unicodedata
+
+from PIL import Image
+
+from ..core import backup, ftex
+from ..core.gamefiles import GameFiles
+from ..core.kits import KitsManager
+from ..core.pesdb import (
+    ABIL_BITS,
+    POS_BITS,
+    POS_NAMES,
+    SKILL_BITS,
+    AssignmentRecord,
+    PesDatabase,
+    PlayerRecord,
+)
+from ..core.session import FLSession, LIVECPK_ROOT_NAME, ensure_sider_livecpk_root
+from ..core.wepes import WepesDatabase, WepesFiles, has_teds
+
+
+def _norm(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
+
+def _surname(s: str) -> str:
+    parts = _norm(s).split()
+    return parts[-1] if parts else ""
+
+
+@dataclass
+class SourcePlayer:
+    pid: int
+    name: str
+    shirt_name: str
+    pos: int
+    age: int
+    height: int
+    weight: int
+    nation: int
+    foot: int
+    weak_use: int
+    weak_acc: int
+    form: int
+    injury: int
+    style: int
+    pos_ratings: list[int]
+    abilities: list[int]
+    skills: list[int]
+    shirt_num: int = 0
+    ovr: int = 65
+
+
+@dataclass
+class SourceTeam:
+    tid: int
+    name: str
+    short_name: str
+    league: str
+    players: list[SourcePlayer] = field(default_factory=list)
+
+
+class StealSource:
+    """Unified read-only source wrapper for WEPES (.ted/.png), another FL/PES21 folder, or unpacked pesdb."""
+
+    def __init__(self, kind: str, path: str):
+        self.kind = kind  # "wepes" | "game" | "tables"
+        self.path = path
+        self.teams: dict[int, SourceTeam] = {}
+        self.leagues: list[str] = []
+        self._wepes_files: WepesFiles | None = None
+        self._gf: GameFiles | None = None
+        self._kits: KitsManager | None = None
+        self._load()
+
+    def _load(self) -> None:
+        if self.kind == "wepes":
+            wdb = WepesDatabase(self.path)
+            self._wepes_files = WepesFiles(wdb)
+            for tid, t in wdb.teams.items():
+                plist = []
+                for idx, (pid, num) in enumerate(wdb.squads.get(tid, [])):
+                    p = wdb.players.get(pid)
+                    if p is None:
+                        continue
+                    plist.append(SourcePlayer(
+                        pid=p.id,
+                        name=p.name,
+                        shirt_name=p.shirt or p.name[:16].upper(),
+                        pos=int(p.pos),
+                        age=int(p.age),
+                        height=int(p.height),
+                        weight=int(p.weight),
+                        nation=int(p.nation),
+                        foot=int(p.foot),
+                        weak_use=int(p.weak_use),
+                        weak_acc=int(p.weak_acc),
+                        form=int(p.form),
+                        injury=int(p.injury),
+                        style=int(p.style),
+                        pos_ratings=[int(x) for x in p.pos_ratings],
+                        abilities=[int(x) for x in p.abilities],
+                        skills=[int(x) for x in p.skills],
+                        shirt_num=int(num or (idx + 1)),
+                        ovr=int(sum(sorted(p.abilities, reverse=True)[:8]) // 8) if p.abilities else 65,
+                    ))
+                self.teams[tid] = SourceTeam(
+                    tid=tid,
+                    name=t.name,
+                    short_name=(t.name[:3].upper() if t.name else "CLB"),
+                    league="WEPES Option File",
+                    players=plist,
+                )
+        else:
+            if self.kind == "game":
+                sider = os.path.join(self.path, "SiderAddons")
+                self._gf = GameFiles(self.path, sider if os.path.isdir(sider) else "")
+                db = PesDatabase(self._gf)
+                self._kits = KitsManager(self._gf, sider_dir=sider if os.path.isdir(sider) else "")
+            else:
+                db = PesDatabase(self.path)
+            # Map team -> primary league name
+            team_league: dict[int, str] = {}
+            for cid, comp in db.competitions.items():
+                if comp.is_league() or comp.is_national_group():
+                    lname = comp.display_name("en")
+                    for tid in db.comp_teams.get(cid, []):
+                        team_league.setdefault(tid, lname)
+            for tid, t in db.teams.items():
+                squad = db.order_squad_best_eleven(tid)
+                plist = []
+                for idx, a in enumerate(squad):
+                    p = db.players.get(a.player_id)
+                    if p is None:
+                        continue
+                    plist.append(SourcePlayer(
+                        pid=p.player_id,
+                        name=p.name,
+                        shirt_name=p.shirt_name or p.name[:16].upper(),
+                        pos=p.reg_pos,
+                        age=p.age,
+                        height=p.height,
+                        weight=p.weight,
+                        nation=p.nation,
+                        foot=p.foot,
+                        weak_use=p.weak_use,
+                        weak_acc=p.weak_acc,
+                        form=p.form,
+                        injury=p.injury,
+                        style=p.style,
+                        pos_ratings=list(p.pos_ratings),
+                        abilities=list(p.abilities),
+                        skills=list(p.skills),
+                        shirt_num=a.shirt_num or (idx + 1),
+                        ovr=p.overall(),
+                    ))
+                self.teams[tid] = SourceTeam(
+                    tid=tid,
+                    name=t.name,
+                    short_name=t.short_name,
+                    league=team_league.get(tid, "Other Teams"),
+                    players=plist,
+                )
+        self.leagues = sorted({t.league for t in self.teams.values()})
+
+    def get_emblem(self, tid: int) -> Image.Image | None:
+        if self._wepes_files is not None:
+            return self._wepes_files.wepes_emblem(tid)
+        if self._gf is not None:
+            data = self._gf.read_crest(tid)
+            if data:
+                try:
+                    return ftex.load_any_image(data)
+                except Exception:
+                    return None
+        return None
+
+    def get_kits(self, tid: int) -> dict[str, Image.Image]:
+        """Return dict mapping slot ('p1','p2','p3','g1') -> PIL Image (RGBA)."""
+        out: dict[str, Image.Image] = {}
+        if self._wepes_files is not None:
+            w_kits = self._wepes_files.wepes_kits(tid)
+            slot_map = {"1st": "p1", "2nd": "p2", "3rd": "p3", "GK1st": "g1", "GK2nd": "g2"}
+            for kind, tex_path in w_kits.items():
+                slot = slot_map.get(kind)
+                if slot and tex_path:
+                    img = self._wepes_files.wepes_texture(tex_path)
+                    if img is not None:
+                        out[slot] = img.convert("RGBA")
+        elif self._kits is not None:
+            for entry in self._kits.list_kits(tid):
+                slot = entry.slot.lower()
+                if slot in ("1st", "p1"):
+                    slot = "p1"
+                elif slot in ("2nd", "p2"):
+                    slot = "p2"
+                elif slot in ("3rd", "p3"):
+                    slot = "p3"
+                elif slot in ("gk1st", "g1"):
+                    slot = "g1"
+                else:
+                    continue
+                if slot not in out:
+                    img = self._kits.load_image(entry)
+                    if img is not None:
+                        out[slot] = img.convert("RGBA")
+        return out
+
+
+@dataclass
+class PlanRow:
+    slot: int
+    role: str
+    src_player: SourcePlayer
+    shirt_num: int
+    target_pid: int | None
+    action: str  # "keep" | "reuse" | "new"
+    target_name: str = ""
+
+
+@dataclass
+class StealPlan:
+    src_team: SourceTeam
+    dst_tid: int
+    dst_name: str
+    rows: list[PlanRow] = field(default_factory=list)
+
+
+def _index_target_players(db: PesDatabase) -> tuple[dict[str, list[int]], dict[str, list[int]], list[int]]:
+    by_full: dict[str, list[int]] = {}
+    by_sur: dict[str, list[int]] = {}
+    assigned: set[int] = set()
+    for squad in db.team_squads.values():
+        for a in squad:
+            assigned.add(a.player_id)
+    for pid, p in db.players.items():
+        fn = _norm(p.name)
+        if fn:
+            by_full.setdefault(fn, []).append(pid)
+        sn = _surname(p.name)
+        if sn:
+            by_sur.setdefault(sn, []).append(pid)
+    free_agents = [
+        pid for pid, p in db.players.items()
+        if pid not in assigned and pid > 100
+    ]
+    free_agents.sort(key=lambda pid: db.players[pid].overall())
+    return by_full, by_sur, free_agents
+
+
+def build_plan(
+    src_team: SourceTeam,
+    session: FLSession,
+    dst_tid: int,
+    keep_existing: bool = True,
+    claimed_pids: set[int] | None = None,
+) -> StealPlan:
+    db = session.db
+    dst_team = db.teams[dst_tid]
+    by_full, by_sur, free_agents = _index_target_players(db)
+    used: set[int] = set(claimed_pids or ())
+
+    # Prefer matching players already in the destination squad first
+    dst_squad_pids = {a.player_id for a in db.team_squads.get(dst_tid, [])}
+    free_idx = 0
+
+    def _pick_free() -> int | None:
+        nonlocal free_idx
+        while free_idx < len(free_agents):
+            cand = free_agents[free_idx]
+            free_idx += 1
+            if cand not in used:
+                used.add(cand)
+                return cand
+        return None
+
+    def _match_existing(sp: SourcePlayer) -> int | None:
+        if not keep_existing:
+            return None
+        cands = list(by_full.get(_norm(sp.name), []))
+        if not cands:
+            sn = _surname(sp.name)
+            for pid in by_sur.get(sn, []):
+                p = db.players[pid]
+                if abs(p.age - sp.age) <= 3 and (p.nation == sp.nation or sp.nation == 0):
+                    cands.append(pid)
+        best_pid = None
+        best_score = -1
+        for pid in cands:
+            if pid in used:
+                continue
+            p = db.players[pid]
+            score = 0
+            if _norm(p.name) == _norm(sp.name):
+                score += 100
+            if pid in dst_squad_pids:
+                score += 40
+            if p.nation == sp.nation:
+                score += 20
+            if p.reg_pos == sp.pos:
+                score += 15
+            if abs(p.age - sp.age) <= 2:
+                score += 10
+            if score > best_score:
+                best_score = score
+                best_pid = pid
+        if best_pid is not None:
+            used.add(best_pid)
+        return best_pid
+
+    formation = session.team_formation(dst_tid, 0)
+    roles = [POS_NAMES[s.role] if 0 <= s.role < len(POS_NAMES) else "CMF" for s in formation]
+    plan = StealPlan(src_team=src_team, dst_tid=dst_tid, dst_name=dst_team.name)
+
+    used_nums: set[int] = set()
+    for i, sp in enumerate(src_team.players[:40]):
+        num = sp.shirt_num if (1 <= sp.shirt_num <= 99 and sp.shirt_num not in used_nums) else 0
+        if not num:
+            for cand_n in range(1, 100):
+                if cand_n not in used_nums:
+                    num = cand_n
+                    break
+        used_nums.add(num)
+
+        mpid = _match_existing(sp)
+        if mpid is not None:
+            action = "keep"
+            tname = f"{db.players[mpid].name} (ID {mpid})"
+        else:
+            mpid = _pick_free()
+            action = "reuse" if mpid is not None else "new"
+            tname = f"Free agent ID {mpid}" if mpid is not None else "New player record"
+
+        role_lbl = roles[i] if i < len(roles) else (POS_NAMES[sp.pos] if 0 <= sp.pos < len(POS_NAMES) else "SUB")
+        plan.rows.append(PlanRow(
+            slot=i + 1,
+            role=role_lbl,
+            src_player=sp,
+            shirt_num=num,
+            target_pid=mpid,
+            action=action,
+            target_name=tname,
+        ))
+    return plan
+
+
+def _apply_source_stats(prec: PlayerRecord, sp: SourcePlayer) -> None:
+    prec.name = sp.name
+    prec.shirt_name = sp.shirt_name or sp.name[:16].upper()
+    prec.reg_pos = max(0, min(12, sp.pos))
+    prec.age = max(15, min(60, sp.age))
+    prec.height = max(145, min(215, sp.height))
+    prec.weight = max(45, min(125, sp.weight))
+    if sp.nation:
+        prec.nation = sp.nation
+    prec.foot = sp.foot & 1
+    prec.weak_use = max(0, min(3, sp.weak_use))
+    prec.weak_acc = max(0, min(3, sp.weak_acc))
+    prec.form = max(0, min(7, sp.form))
+    prec.injury = max(0, min(2, sp.injury))
+    prec.style = max(0, min(31, sp.style))
+    if len(sp.pos_ratings) == len(POS_BITS):
+        prec.pos_ratings = [max(0, min(2, x)) for x in sp.pos_ratings]
+    if len(sp.abilities) == len(ABIL_BITS):
+        prec.abilities = [max(40, min(99, x)) for x in sp.abilities]
+    if len(sp.skills) == len(SKILL_BITS):
+        prec.skills = [1 if x else 0 for x in sp.skills]
+
+
+def install_emblem_livecpk(session: FLSession, dst_tid: int, emblem_img: Image.Image) -> list[str]:
+    """Install team emblem PNG into SiderAddons\\livecpk\\FLOTPE\\common\\render\\symbol\\flag\\."""
+    flag_dir = os.path.join(session.output_livecpk_dir, "common", "render", "symbol", "flag")
+    os.makedirs(flag_dir, exist_ok=True)
+    rgba = emblem_img.convert("RGBA")
+    written = []
+    for suffix, size in ((f"e_{dst_tid:06d}_r_l.png", (256, 256)), (f"e_{dst_tid:06d}_r.png", (128, 128))):
+        dst = os.path.join(flag_dir, suffix)
+        rgba.resize(size, Image.LANCZOS).save(dst, "PNG")
+        written.append(dst)
+    session.game_files.invalidate_crest(dst_tid)
+    if session.sider_dir:
+        ensure_sider_livecpk_root(session.sider_dir, LIVECPK_ROOT_NAME)
+    return written
+
+
+def install_kits_sider(session: FLSession, dst_tid: int, team_name: str, kits_map: dict[str, Image.Image]) -> list[str]:
+    """Install 2048x2048 FTEX kits into SiderAddons\\content\\kits\\FLOTPE\\<team> and update map.txt."""
+    if not kits_map or not session.sider_dir:
+        return []
+    safe_team = re.sub(r'[<>:"/\\|?*]+', "_", team_name).strip() or f"team_{dst_tid}"
+    rel_team = os.path.join("FLOTPE", f"{dst_tid}_{safe_team}")
+    kits_root = os.path.join(session.sider_dir, "content", "kits")
+    team_dir = os.path.join(kits_root, rel_team)
+    os.makedirs(team_dir, exist_ok=True)
+
+    written = []
+    for slot, img in kits_map.items():
+        slot_dir = os.path.join(team_dir, slot)
+        os.makedirs(slot_dir, exist_ok=True)
+        tex_name = f"u{dst_tid}{slot}"
+        ftex_path = os.path.join(slot_dir, f"{tex_name}.ftex")
+        kit_rgba = img.convert("RGBA")
+        if kit_rgba.size != (2048, 2048):
+            kit_rgba = kit_rgba.resize((2048, 2048), Image.LANCZOS)
+        with open(ftex_path, "wb") as fh:
+            fh.write(ftex.from_image(kit_rgba))
+        cfg_path = os.path.join(slot_dir, "config.txt")
+        if not os.path.isfile(cfg_path):
+            with open(cfg_path, "w", encoding="utf-8") as fh:
+                fh.write(
+                    f"ShortSleevesModel=1\nShirtModel=144\nCollar=1\nTightKit=0\n"
+                    f"Name=0\nNameShape=0\nNameY=13\nNameSize=9\n"
+                    f"BackNumberY=19\nBackNumberSize=25\n"
+                    f"KitFile={tex_name}\n"
+                )
+        written.append(ftex_path)
+
+    # Update content/kits/map.txt non-destructively (comment out old lines for dst_tid)
+    map_path = os.path.join(kits_root, "map.txt")
+    if os.path.isfile(map_path):
+        backup.make_backup(map_path)
+        with open(map_path, encoding="utf-8-sig", errors="replace") as fh:
+            lines = fh.readlines()
+    else:
+        lines = []
+    new_lines = []
+    for line in lines:
+        s = line.strip()
+        if s and not s.startswith("#") and not s.startswith(";"):
+            first = s.split(",", 1)[0].strip()
+            if first.isdigit() and int(first) == dst_tid:
+                new_lines.append("# [FL:OTPE replaced] " + line)
+                continue
+        new_lines.append(line)
+    new_lines.append(f'{dst_tid}, "{rel_team}"   # FL:OTPE\n')
+    with open(map_path, "w", encoding="utf-8") as fh:
+        fh.writelines(new_lines)
+    session.kits.refresh_sider_map()
+    return written
+
+
+def apply_plan(
+    plan: StealPlan,
+    source: StealSource,
+    session: FLSession,
+    update_existing_stats: bool = True,
+    rename_team: bool = False,
+    steal_emblem: bool = True,
+    steal_kits: bool = True,
+    save_now: bool = True,
+) -> list[str]:
+    """Apply a StealPlan to the active FLSession and optionally save immediately."""
+    db = session.db
+    dst_tid = plan.dst_tid
+    dst_team = db.teams[dst_tid]
+    log: list[str] = []
+
+    if rename_team and plan.src_team.name:
+        dst_team.name = plan.src_team.name
+        if plan.src_team.short_name:
+            dst_team.short_name = plan.src_team.short_name[:3].upper()
+        session.mark_team_modified(dst_tid)
+        log.append(f"Renamed team {dst_tid} -> {dst_team.name}")
+
+    next_row_id = max((a.row_id for a in db.assignments), default=100000) + 1
+    next_pid = max(db.players.keys(), default=200000) + 1
+    template_raw = next(iter(db.players.values())).raw if db.players else bytes(312)
+
+    new_squad: list[AssignmentRecord] = []
+    kept = reused = created = 0
+
+    for idx, row in enumerate(plan.rows):
+        pid = row.target_pid
+        if pid is None:
+            pid = next_pid
+            next_pid += 1
+            raw = bytearray(template_raw)
+            prec = PlayerRecord.from_bytes(bytes(raw))
+            prec.player_id = pid
+            db.players[pid] = prec
+            _apply_source_stats(prec, row.src_player)
+            session.mark_player_modified(pid)
+            created += 1
+        else:
+            prec = db.players[pid]
+            if row.action == "reuse" or update_existing_stats:
+                _apply_source_stats(prec, row.src_player)
+                session.mark_player_modified(pid)
+            if row.action == "keep":
+                kept += 1
+            else:
+                reused += 1
+
+        # Remove player from any previous club (never touch national teams id < 100)
+        for other_tid, other_sq in list(db.team_squads.items()):
+            if other_tid == dst_tid or other_tid < 100:
+                continue
+            filtered = [a for a in other_sq if a.player_id != pid]
+            if len(filtered) != len(other_sq):
+                db.team_squads[other_tid] = filtered
+                session.mark_squad_modified(other_tid)
+
+        pack = ((idx & 63) << 10) | ((row.shirt_num - 1) & 1023)
+        new_squad.append(AssignmentRecord(
+            row_id=next_row_id,
+            player_id=pid,
+            team_id=dst_tid,
+            pack=pack,
+        ))
+        next_row_id += 1
+
+    db.team_squads[dst_tid] = new_squad
+    # Rebuild flat assignments list for PesDatabase.save_tables()
+    db.assignments = [a for sq in db.team_squads.values() for a in sq]
+    session.mark_squad_modified(dst_tid)
+    log.append(f"Squad applied ({len(new_squad)} players: {kept} kept, {reused} reused, {created} new).")
+
+    if steal_emblem:
+        emb = source.get_emblem(plan.src_team.tid)
+        if emb is not None:
+            files = install_emblem_livecpk(session, dst_tid, emb)
+            log.append(f"Emblem installed ({len(files)} PNGs in livecpk\\FLOTPE).")
+        else:
+            log.append("Emblem not found in source.")
+
+    if steal_kits:
+        kmap = source.get_kits(plan.src_team.tid)
+        if kmap:
+            files = install_kits_sider(session, dst_tid, dst_team.name, kmap)
+            log.append(f"Kits installed ({len(files)} FTEX in Sider content\\kits\\FLOTPE).")
+        else:
+            log.append("Kits not found in source.")
+
+    if save_now:
+        saved = session.save()
+        log.append(f"Saved {len(saved)} file(s).")
+    return log
+
+
+def detect_source_kind(folder: str) -> str:
+    if has_teds(folder):
+        return "wepes"
+    if os.path.isfile(os.path.join(folder, "Team.bin")) and os.path.isfile(os.path.join(folder, "Player.bin")):
+        return "tables"
+    return "game"

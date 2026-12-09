@@ -1,0 +1,315 @@
+"""FL 2027 Daily Updater engine: maps LiveSquad (FotMob/Transfermarkt/AI) natively to FL 2027 pesdb & EDIT00000000."""
+
+from dataclasses import dataclass, field
+import re
+import unicodedata
+
+from ..core.pesdb import ABIL_BITS, POS_BITS, POS_NAMES, AssignmentRecord, PlayerRecord
+from ..core.session import FLSession
+from .daily_sources import LivePlayer, LiveSquad
+
+_POS_CODE_TO_IDX = {
+    "GK": 0, "CB": 1, "LB": 2, "RB": 3, "CDM": 4, "DMF": 4,
+    "CM": 5, "CMF": 5, "LM": 6, "LMF": 6, "RM": 7, "RMF": 7,
+    "CAM": 8, "AMF": 8, "LW": 9, "LWF": 9, "RW": 10, "RWF": 10,
+    "SS": 11, "ST": 12, "CF": 12,
+}
+
+
+def _norm(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
+
+def _surname(s: str) -> str:
+    parts = _norm(s).split()
+    return parts[-1] if parts else ""
+
+
+def estimate_ovr(lp: LivePlayer, team_avg_ovr: int = 72) -> int:
+    """Estimate a realistic FL 2027 OVR (55..92) from FotMob rating / transfer value / team tier."""
+    base = team_avg_ovr
+    if lp.rating and lp.rating > 4.5:
+        base = int(round(base + (lp.rating - 6.8) * 6.0))
+    if lp.transfer_value and lp.transfer_value > 0:
+        mv_m = lp.transfer_value / 1_000_000.0
+        if mv_m >= 80:
+            val_ovr = 87
+        elif mv_m >= 40:
+            val_ovr = 83
+        elif mv_m >= 15:
+            val_ovr = 79
+        elif mv_m >= 5:
+            val_ovr = 75
+        elif mv_m >= 1.5:
+            val_ovr = 71
+        else:
+            val_ovr = 66
+        base = int(round(0.55 * base + 0.45 * val_ovr))
+    return max(55, min(92, base))
+
+
+def synth_fl27_abilities(pos_idx: int, ovr: int) -> list[int]:
+    """Generate a balanced 25-ability vector matching PES 2021 / FL 2027's ABIL_BITS order."""
+    # Order: OffAw, BallCtrl, Drib, TightPos, LowPass, LoftPass, Fin, Head, PlaceKick, Curl,
+    #        Speed, Accel, KickPow, Jump, PhysCont, Bal, Stam, DefAw, BallWin, Aggr,
+    #        GKAw, GKCatch, GKClear, GKRef, GKReach
+    a = [max(45, min(95, ovr - 6))] * len(ABIL_BITS)
+    if pos_idx == 0:  # GK
+        for i in range(20):
+            a[i] = max(40, min(72, ovr - 22))
+        for i in range(20, 25):
+            a[i] = max(55, min(96, ovr + 1))
+        a[12] = max(55, min(85, ovr - 4))  # Kicking power
+        a[13] = max(55, min(88, ovr - 2))  # Jump
+    elif pos_idx in (1, 2, 3):  # CB / LB / RB
+        for i in (17, 18, 19, 14, 13, 7):
+            a[i] = max(55, min(96, ovr + 1))
+        if pos_idx in (2, 3):
+            for i in (10, 11, 16, 5):
+                a[i] = max(55, min(95, ovr + 1))
+        for i in range(20, 25):
+            a[i] = 40
+    elif pos_idx in (4, 5, 6, 7, 8):  # Midfield
+        for i in (1, 2, 3, 4, 5, 16, 15):
+            a[i] = max(55, min(96, ovr + 1))
+        if pos_idx == 4:
+            for i in (17, 18, 19):
+                a[i] = max(55, min(94, ovr))
+        for i in range(20, 25):
+            a[i] = 40
+    else:  # Wings / SS / CF
+        for i in (0, 1, 2, 3, 6, 10, 11, 12):
+            a[i] = max(55, min(96, ovr + 2))
+        for i in (17, 18):
+            a[i] = max(42, min(68, ovr - 20))
+        for i in range(20, 25):
+            a[i] = 40
+    return a
+
+
+@dataclass
+class DailyRow:
+    slot: int
+    is_starter: bool
+    live: LivePlayer
+    pos_idx: int
+    shirt_num: int
+    est_ovr: int
+    target_pid: int | None
+    status: str  # "matched" | "reuse" | "new"
+    target_label: str
+
+
+@dataclass
+class DailyPlan:
+    team_id: int
+    team_name: str
+    source_name: str
+    formation: str
+    rows: list[DailyRow] = field(default_factory=list)
+
+
+def build_daily_plan(session: FLSession, team_id: int, live_squad: LiveSquad) -> DailyPlan:
+    db = session.db
+    team = db.teams[team_id]
+    current_sq = db.team_squads.get(team_id, [])
+    current_pids = {a.player_id for a in current_sq}
+    ovrs = [db.players[a.player_id].overall() for a in current_sq if a.player_id in db.players]
+    avg_ovr = int(sum(ovrs) / len(ovrs)) if ovrs else 72
+
+    # Index players in DB
+    by_full: dict[str, list[int]] = {}
+    by_sur: dict[str, list[int]] = {}
+    assigned: set[int] = set()
+    for sq in db.team_squads.values():
+        for a in sq:
+            assigned.add(a.player_id)
+    for pid, p in db.players.items():
+        by_full.setdefault(_norm(p.name), []).append(pid)
+        by_sur.setdefault(_surname(p.name), []).append(pid)
+    free_agents = sorted(
+        [pid for pid in db.players if pid not in assigned and pid > 100],
+        key=lambda pid: db.players[pid].overall(),
+    )
+
+    # Order players: starters first (matching live_squad.starters), then remaining squad
+    starters_norm = [_norm(s) for s in (live_squad.starters or [])]
+    by_live_norm = {_norm(lp.name): lp for lp in live_squad.players}
+    ordered_live: list[tuple[LivePlayer, bool]] = []
+    seen_live: set[str] = set()
+    for sn in starters_norm[:11]:
+        lp = by_live_norm.get(sn)
+        if lp is None:
+            # fallback surname match
+            st = sn.split()[-1] if sn else ""
+            lp = next((x for x in live_squad.players if _surname(x.name) == st and _norm(x.name) not in seen_live), None)
+        if lp is not None and _norm(lp.name) not in seen_live:
+            ordered_live.append((lp, True))
+            seen_live.add(_norm(lp.name))
+    rest = [lp for lp in live_squad.players if _norm(lp.name) not in seen_live]
+    rest.sort(key=lambda x: (-x.starts, -x.bench_apps, -x.rating, x.shirt or 99))
+    for lp in rest:
+        is_st = len(ordered_live) < 11
+        ordered_live.append((lp, is_st))
+
+    used_pids: set[int] = set()
+    used_nums: set[int] = set()
+    free_idx = 0
+    plan = DailyPlan(
+        team_id=team_id,
+        team_name=team.name,
+        source_name=live_squad.source,
+        formation=live_squad.formation or "4-3-3",
+    )
+
+    for i, (lp, is_st) in enumerate(ordered_live[:40]):
+        pos_idx = _POS_CODE_TO_IDX.get(lp.position.upper(), 5)
+        num = lp.shirt if (1 <= lp.shirt <= 99 and lp.shirt not in used_nums) else 0
+        if not num:
+            for c in range(1, 100):
+                if c not in used_nums:
+                    num = c
+                    break
+        used_nums.add(num)
+
+        # Match existing player
+        cands = list(by_full.get(_norm(lp.name), []))
+        if not cands:
+            cands = list(by_sur.get(_surname(lp.name), []))
+        best_pid = None
+        best_sc = -1
+        for pid in cands:
+            if pid in used_pids:
+                continue
+            p = db.players[pid]
+            sc = 0
+            if _norm(p.name) == _norm(lp.name):
+                sc += 100
+            if pid in current_pids:
+                sc += 50
+            if lp.age and abs(p.age - lp.age) <= 2:
+                sc += 15
+            if p.reg_pos == pos_idx:
+                sc += 10
+            if sc > best_sc and sc >= 40:
+                best_sc = sc
+                best_pid = pid
+
+        est = estimate_ovr(lp, avg_ovr)
+        if best_pid is not None:
+            used_pids.add(best_pid)
+            status = "matched"
+            lbl = f"{db.players[best_pid].name} (ID {best_pid}, OVR {db.players[best_pid].overall()})"
+        else:
+            while free_idx < len(free_agents) and free_agents[free_idx] in used_pids:
+                free_idx += 1
+            if free_idx < len(free_agents):
+                best_pid = free_agents[free_idx]
+                free_idx += 1
+                used_pids.add(best_pid)
+                status = "reuse"
+                lbl = f"Free agent ID {best_pid}"
+            else:
+                status = "new"
+                lbl = "New FL 2027 player"
+
+        plan.rows.append(DailyRow(
+            slot=i + 1,
+            is_starter=is_st,
+            live=lp,
+            pos_idx=pos_idx,
+            shirt_num=num,
+            est_ovr=est,
+            target_pid=best_pid,
+            status=status,
+            target_label=lbl,
+        ))
+    return plan
+
+
+def apply_daily_plan(
+    session: FLSession,
+    plan: DailyPlan,
+    update_existing_stats: bool = False,
+    save_now: bool = True,
+) -> list[str]:
+    """Write DailyPlan to FLSession (livecpk\\FLOTPE pesdb + EDIT00000000 Game Plan)."""
+    db = session.db
+    tid = plan.team_id
+    next_row_id = max((a.row_id for a in db.assignments), default=100000) + 1
+    next_pid = max(db.players.keys(), default=200000) + 1
+    template_raw = next(iter(db.players.values())).raw if db.players else bytes(312)
+
+    new_squad: list[AssignmentRecord] = []
+    matched = reused = created = 0
+
+    for idx, row in enumerate(plan.rows):
+        pid = row.target_pid
+        if pid is None:
+            pid = next_pid
+            next_pid += 1
+            prec = PlayerRecord.from_bytes(bytes(template_raw))
+            prec.player_id = pid
+            db.players[pid] = prec
+            created += 1
+            write_full = True
+        else:
+            prec = db.players[pid]
+            if row.status == "matched":
+                matched += 1
+                write_full = update_existing_stats
+            else:
+                reused += 1
+                write_full = True
+
+        if write_full:
+            prec.name = row.live.name
+            prec.shirt_name = re.sub(r"[^A-Za-z0-9 .'-]", "", row.live.name).upper()[:16] or "PLAYER"
+            prec.reg_pos = row.pos_idx
+            if row.live.age:
+                prec.age = max(15, min(55, row.live.age))
+            if row.live.height_cm:
+                prec.height = max(150, min(215, row.live.height_cm))
+            if row.live.foot:
+                prec.foot = 1 if row.live.foot.lower().startswith("l") else 0
+            pr = [0] * len(POS_BITS)
+            pr[row.pos_idx] = 2
+            for ep in row.live.extra_positions:
+                ei = _POS_CODE_TO_IDX.get(str(ep).upper())
+                if ei is not None and pr[ei] == 0:
+                    pr[ei] = 1
+            prec.pos_ratings = pr
+            prec.abilities = synth_fl27_abilities(row.pos_idx, row.est_ovr)
+            session.mark_player_modified(pid)
+
+        # Remove from previous club (never national teams id < 100)
+        for other_tid, other_sq in list(db.team_squads.items()):
+            if other_tid == tid or other_tid < 100:
+                continue
+            filtered = [a for a in other_sq if a.player_id != pid]
+            if len(filtered) != len(other_sq):
+                db.team_squads[other_tid] = filtered
+                session.mark_squad_modified(other_tid)
+
+        pack = ((idx & 63) << 10) | ((row.shirt_num - 1) & 1023)
+        new_squad.append(AssignmentRecord(
+            row_id=next_row_id,
+            player_id=pid,
+            team_id=tid,
+            pack=pack,
+        ))
+        next_row_id += 1
+
+    db.team_squads[tid] = new_squad
+    db.assignments = [a for sq in db.team_squads.values() for a in sq]
+    session.mark_squad_modified(tid)
+
+    log = [
+        f"Updated {plan.team_name} ({tid}) from {plan.source_name} ({plan.formation}): "
+        f"{len(new_squad)} players ({matched} matched, {reused} reused, {created} new)."
+    ]
+    if save_now:
+        saved = session.save()
+        log.append(f"Saved {len(saved)} file(s).")
+    return log

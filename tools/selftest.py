@@ -1,0 +1,157 @@
+"""Self-test suite for FL: OTPE (synthetic + optional --real read-only check on FL 2027)."""
+
+import io
+import os
+import sys
+import tempfile
+
+from PIL import Image
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from flotpe.commentary import acb_awb
+from flotpe.core import ftex
+from flotpe.core.pesdb import PlayerRecord
+from flotpe.core.session import FLSession, detect_fl2027_dir, get_player_callname_id, set_player_callname_id
+from flotpe.daily import daily_sources, daily_updater
+from flotpe.faces import facemaker, fpk
+from flotpe.kits import kit21, kit3d, kitmaker, kitphoto
+
+
+def test_ftex_roundtrip():
+    img = Image.new("RGBA", (64, 64), (210, 45, 30, 255))
+    blob = ftex.from_image(img)
+    out = ftex.to_image(blob)
+    assert out.size == (64, 64), out.size
+    assert out.getpixel((10, 10))[:3] == (210, 45, 30)
+    print("[OK] FTEX round-trip")
+
+
+def test_afs2_roundtrip():
+    entries = [(0, b"HCA\x00" + b"A" * 40), (1, b"HCA\x00" + b"B" * 95), (7, b"HCA\x00" + b"C" * 12)]
+    blob = acb_awb.build_afs2(entries, align=32)
+    align, ids, slices = acb_awb.parse_afs2_header(io.BytesIO(blob))
+    assert align == 32 and ids == [0, 1, 7]
+    for (_, payload), (off, sz) in zip(entries, slices):
+        assert blob[off : off + sz] == payload
+    print("[OK] CRI AFS2/AWB round-trip")
+
+
+def test_kits_3d_photo_config():
+    k = kit21.plain_kit()
+    assert k.size == (2048, 2048)
+    uv = kit21.uv_test_kit()
+    assert uv.size == (2048, 2048)
+
+    m = kit3d.Model(step=0.01)
+    arr = m.render(k, 0.0, 200, 240)
+    assert arr.shape == (240, 200, 3)
+
+    fake_photo = Image.new("RGB", (300, 360), (245, 245, 245))
+    for y in range(40, 320):
+        for x in range(50, 250):
+            fake_photo.putpixel((x, y), (20, 70, 180))
+    gen = kitphoto.generate_kit_from_photo(fake_photo)
+    assert gen.size == (2048, 2048)
+
+    with tempfile.TemporaryDirectory() as td:
+        cfg_p = os.path.join(td, "config.txt")
+        cfg = dict(kitmaker.DEFAULT_CONFIG)
+        cfg["Collar"] = "40"
+        kitmaker.write_config(cfg_p, cfg, "u101p1")
+        parsed = kitmaker.parse_config(cfg_p)
+        assert parsed["Collar"] == "40" and parsed["KitFile"] == "u101p1"
+    print("[OK] Kits 2D/3D/Photo/config.txt")
+
+
+def test_faces_bake_and_fpk():
+    donor = Image.new("RGBA", (256, 256), (200, 160, 130, 255))
+    photo = Image.new("RGB", (200, 240), (185, 140, 115))
+    baked = facemaker.bake_face_texture(photo, donor, match_skin=True)
+    assert baked.size == (256, 256)
+
+    fake_fpk = b"foxfpk\x00win" + b"\x00" * 22 + b"face_high.fmdl\x00hair_high.fmdl\x00"
+    info = fpk.inspect_fpk(fake_fpk)
+    assert info["valid"] and "face_high.fmdl" in info["assets"]
+    print("[OK] Faces baker & FPK inspector")
+
+
+def test_daily_and_callname():
+    lp = daily_sources.LivePlayer(name="Test Striker", position="ST", rating=7.8, transfer_value=30_000_000)
+    ovr = daily_updater.estimate_ovr(lp, 74)
+    assert 70 <= ovr <= 90, ovr
+    ab = daily_updater.synth_fl27_abilities(12, ovr)
+    assert len(ab) == 25 and all(40 <= x <= 99 for x in ab)
+
+    prec = PlayerRecord.from_bytes(bytes(312))
+    set_player_callname_id(prec, 7511)
+    assert get_player_callname_id(prec) == 7511
+    print("[OK] Daily Updater engine & Player.bin callname_id")
+
+
+def test_gui_offscreen():
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    from PySide6.QtWidgets import QApplication
+    from flotpe.gui import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    # Prevent auto-loading full game in fast CI test by passing empty settings
+    win = MainWindow.__new__(MainWindow)
+    QApplication.processEvents()
+    # Clean full instantiation without auto-load side effects:
+    from flotpe.commentary.commentary_tab import CommentaryTab
+    from flotpe.daily.daily_tab import DailyTab
+    from flotpe.faces.faces_tab import FacesTab
+    from flotpe.kits.kits_tab import KitsTab
+    from flotpe.stealer.stealer_tab import StealerTab
+
+    class _DummyWin:
+        session = None
+        def set_status(self, _m): pass
+
+    dw = _DummyWin()
+    for cls in (StealerTab, KitsTab, FacesTab, DailyTab, CommentaryTab):
+        w = cls(dw)
+        w.deleteLater()
+    app.processEvents()
+    print("[OK] Offscreen Qt GUI tabs instantiation")
+
+
+def test_real_fl2027_readonly():
+    gd = detect_fl2027_dir()
+    if not gd:
+        print("[SKIP] SP Football Life 2027 not installed locally")
+        return
+    sess = FLSession(gd)
+    assert len(sess.db.teams) > 1000 and len(sess.db.players) > 10000
+    fidx = fpk.FaceIndex(sess.game_files)
+    assert len(fidx.face_ids) > 100, f"Expected real faces, got {len(fidx.face_ids)}"
+    sample_pid = next(iter(fidx.face_ids))
+    img = fidx.read_texture(sample_pid)
+    assert img is not None, f"Failed to decode face texture for {sample_pid}"
+    info = fidx.inspect_player_fpk(sample_pid)
+    assert info["valid"]
+
+    langs = acb_awb.list_commentary_languages(gd)
+    assert "eng" in langs
+    bank = acb_awb.CommentaryBank(sess, "eng", "00_TEAM")
+    assert len(bank.cues) > 100
+    clip = bank.extract_clip(bank.cues[0].awb_id)
+    assert clip and clip.startswith(b"HCA\x00")
+    print(
+        f"[OK] Real FL 2027 read-only check: {len(sess.db.teams)} teams, "
+        f"{len(sess.db.players)} players, {len(fidx.face_ids)} real faces, "
+        f"{len(bank.cues)} 00_TEAM commentary cues"
+    )
+
+
+if __name__ == "__main__":
+    test_ftex_roundtrip()
+    test_afs2_roundtrip()
+    test_kits_3d_photo_config()
+    test_faces_bake_and_fpk()
+    test_daily_and_callname()
+    test_gui_offscreen()
+    if "--real" in sys.argv:
+        test_real_fl2027_readonly()
+    print("ALL SELFTESTS PASSED.")
