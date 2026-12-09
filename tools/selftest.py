@@ -161,6 +161,20 @@ def test_real_fl2027_readonly():
     assert win.daily_tab.team_table.cellWidget(0, 3) is not None  # Manual button
     win.daily_tab.select_visible_league()
     assert len(win.daily_tab._checked_tids) == win.daily_tab.team_table.rowCount()
+    # Verify build_daily_plan with real LiveSquad(starting_xi, members)
+    sample_tid = next(iter(win.session.db.teams.keys()))
+    lsq = daily_sources.LiveSquad(
+        club_name="Test FC",
+        source="FotMob",
+        formation="4-3-3",
+        starting_xi=[("Test Keeper", "GK"), ("Test Striker", "ST")],
+        members=[
+            daily_sources.LivePlayer(name="Test Keeper", position="GK", shirt=1, age=26, rating=7.2),
+            daily_sources.LivePlayer(name="Test Striker", position="ST", shirt=9, age=24, rating=7.8),
+        ],
+    )
+    dplan = daily_updater.build_daily_plan(win.session, sample_tid, lsq)
+    assert len(dplan.rows) == 2 and dplan.rows[0].is_starter
     assert win.commentary_tab.p_list.count() > 0
     win.close()
     win.deleteLater()

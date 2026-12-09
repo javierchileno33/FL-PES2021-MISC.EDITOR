@@ -423,7 +423,9 @@ class DailyTab(QWidget):
         link = manual_link.strip()
         if not link:
             saved = self._saved_links.get(f"fl:{tid}", {})
-            link = str(saved.get("url") or saved.get("fotmob_id") or "").strip()
+            if saved.get("source") == "transfermarkt" and saved.get("slug") and saved.get("id"):
+                return ds.fetch_transfermarkt_team(saved["slug"], int(saved["id"]), use_cache=True)
+            link = str(saved.get("url") or saved.get("id") or saved.get("fotmob_id") or "").strip()
 
         if link:
             # Auto-detect Transfermarkt vs FotMob from the pasted link
@@ -445,15 +447,13 @@ class DailyTab(QWidget):
         return ds.fetch_transfermarkt_team(hits[0][0], hits[0][1], use_cache=True)
 
     def _save_manual_link(self, tid: int, team_name: str, link: str) -> None:
-        fid = ds.parse_fotmob_id(link)
-        if fid:
-            ds.save_link(f"fl:{tid}", fid, team_name)
+        tm = ds.parse_tm_url(link)
+        if tm:
+            ds.save_link(f"fl:{tid}", tm[1], team_name, source="transfermarkt", slug=tm[0])
         else:
-            # Store Transfermarkt URL inside links dict
-            links = ds.load_links()
-            links[f"fl:{tid}"] = {"url": link, "label": team_name}
-            self._saved_links = links
-            return
+            fid = ds.parse_fotmob_id(link)
+            if fid:
+                ds.save_link(f"fl:{tid}", fid, team_name, source="fotmob")
         self._saved_links = ds.load_links()
 
     def auto_load_club(self, tid: int) -> None:
@@ -632,7 +632,7 @@ class DailyTab(QWidget):
                     sq = ai_map.get(du._norm(tname))
                 else:
                     sq = self._fetch_from_link_or_auto(tid, tname, mode, manual_link=mlink)
-                if sq is None or not sq.players:
+                if sq is None or not (getattr(sq, "members", None) or getattr(sq, "players", None)):
                     logs.append(f"[SKIP] {tname} ({tid}): no live squad found (use Manual link).")
                     continue
                 plan = du.build_daily_plan(sess, tid, sq, claimed_pids=claimed)

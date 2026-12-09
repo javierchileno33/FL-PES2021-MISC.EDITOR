@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.0.5
+- **Daily Updater**: fixed `AttributeError: 'LiveSquad' object has no attribute 'starters'` (aligned `daily_updater.py` and `daily_tab.py` to `LiveSquad.starting_xi` and `LiveSquad.members`, plus native Transfermarkt link persistence in `save_link`).
+
 ## 0.0.4
 - **Daily Updater**: redesigned UI with dual **Auto / Manual** loaders — `[Auto] [Manual]` right next to the **League** selector (whole-league auto-update or manual links table) and `[Auto] [Manual]` right next to **each club row**, with persistent manual FotMob/Transfermarkt link saving (`★`).
 - **Faces**: automatically unchecks "Only players with real face" on clean FL 2027 installs without the optional SmokePatch facepack so all players remain browsable.

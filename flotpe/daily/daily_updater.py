@@ -138,9 +138,14 @@ def build_daily_plan(
         key=lambda pid: db.players[pid].overall(),
     )
 
-    # Order players: starters first (matching live_squad.starters), then remaining squad
-    starters_norm = [_norm(s) for s in (live_squad.starters or [])]
-    by_live_norm = {_norm(lp.name): lp for lp in live_squad.players}
+    # Order players: starters first (matching live_squad.starting_xi), then remaining squad
+    members = list(getattr(live_squad, "members", None) or getattr(live_squad, "players", None) or [])
+    raw_xi = list(getattr(live_squad, "starting_xi", None) or getattr(live_squad, "starters", None) or [])
+    starters_norm = [
+        _norm(s[0] if isinstance(s, (tuple, list)) and s else str(s))
+        for s in raw_xi
+    ]
+    by_live_norm = {_norm(lp.name): lp for lp in members}
     ordered_live: list[tuple[LivePlayer, bool]] = []
     seen_live: set[str] = set()
     for sn in starters_norm[:11]:
@@ -148,11 +153,11 @@ def build_daily_plan(
         if lp is None:
             # fallback surname match
             st = sn.split()[-1] if sn else ""
-            lp = next((x for x in live_squad.players if _surname(x.name) == st and _norm(x.name) not in seen_live), None)
+            lp = next((x for x in members if _surname(x.name) == st and _norm(x.name) not in seen_live), None)
         if lp is not None and _norm(lp.name) not in seen_live:
             ordered_live.append((lp, True))
             seen_live.add(_norm(lp.name))
-    rest = [lp for lp in live_squad.players if _norm(lp.name) not in seen_live]
+    rest = [lp for lp in members if _norm(lp.name) not in seen_live]
     rest.sort(key=lambda x: (-x.starts, -x.bench_apps, -x.rating, x.shirt or 99))
     for lp in rest:
         is_st = len(ordered_live) < 11
