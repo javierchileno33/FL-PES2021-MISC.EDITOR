@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.3
+- **Kits**: fixed `KitEntry.slot` property so both base CPK kits (`dt34_g4.cpk`) and Sider Kitserver / FL Mod Studio kits (`content\kits\map.txt`) load and auto-preview when switching team or slot.
+- **Faces**: fixed Fox Engine `face_bsm_alp.ftex` preview rendering (the alpha channel is a hair/beard mask with `alpha=0` on skin; now rendered as opaque RGB by default, with an optional "Apply alpha channel" toggle).
+- **Daily Updater**: redesigned modularly by **League** (all 426 base + FL Mod Studio `FootballLife-new-leagues` injected leagues + national teams), with per-club checkboxes, **Select League**, and **Batch Update Checked** (single club, custom subset, or entire league).
+
 ## 0.0.2
 - Fixed `AttributeError: 'TeamRecord' object has no attribute 'team_id'` (and aligned `PlayerRecord` / `CompetitionRecord` property access) on startup when loading SP Football Life 2027.
 - Added full offscreen `MainWindow` load check against real FL 2027 in `tools/selftest.py --real`.

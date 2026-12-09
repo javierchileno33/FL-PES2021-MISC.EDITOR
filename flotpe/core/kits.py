@@ -32,6 +32,27 @@ class KitEntry:
     config_path: str = ""  # for "sider": config.txt if present
     where: str = ""
 
+    @property
+    def slot(self) -> str:
+        """Normalized kit slot code ('p1', 'p2', 'p3', 'p4', 'g1', 'g2', etc.)."""
+        lbl = (self.label or "").strip().lower()
+        if lbl.startswith("sider:"):
+            return lbl.split(":", 1)[1].strip()
+        mapping = {
+            "home (1st)": "p1",
+            "away (2nd)": "p2",
+            "third (3rd)": "p3",
+            "fourth (4th)": "p4",
+            "goalkeeper 1": "g1",
+            "goalkeeper 2": "g2",
+        }
+        if lbl in mapping:
+            return mapping[lbl]
+        for k in ("p1", "p2", "p3", "p4", "g1", "g2"):
+            if k in lbl:
+                return k
+        return lbl or "p1"
+
 
 _MAP_QUOTED_RE = re.compile(r'^\s*(\d+)\s*,\s*"([^"]+)"')
 _MAP_PLAIN_RE = re.compile(r"^\s*(\d+)\s*,\s*([^#;]+)")

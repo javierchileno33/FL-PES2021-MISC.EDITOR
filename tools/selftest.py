@@ -150,8 +150,15 @@ def test_real_fl2027_readonly():
     assert win.session is not None, "MainWindow failed to load FL 2027 session"
     assert win.stealer_tab.dst_list.count() > 1000
     assert win.kits_tab.team_cb.count() > 1000
+    assert win.kits_tab.current_kit is not None and win.kits_tab.current_kit.size == (2048, 2048)
+    # Verify KitEntry.slot works on both base CPK and Sider kits
+    ars_kits = win.session.kits.list_kits(101)
+    assert ars_kits and ars_kits[0].slot == "p1"
     assert win.faces_tab.plist.count() > 0
-    assert win.daily_tab.team_list.count() > 1000
+    assert win.daily_tab.league_cb.count() > 100
+    assert win.daily_tab.team_list.count() > 0
+    win.daily_tab.select_visible_league()
+    assert len(win.daily_tab._checked_tids) == win.daily_tab.team_list.count()
     assert win.commentary_tab.p_list.count() > 0
     win.close()
     win.deleteLater()

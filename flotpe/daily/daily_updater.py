@@ -110,7 +110,12 @@ class DailyPlan:
     rows: list[DailyRow] = field(default_factory=list)
 
 
-def build_daily_plan(session: FLSession, team_id: int, live_squad: LiveSquad) -> DailyPlan:
+def build_daily_plan(
+    session: FLSession,
+    team_id: int,
+    live_squad: LiveSquad,
+    claimed_pids: set[int] | None = None,
+) -> DailyPlan:
     db = session.db
     team = db.teams[team_id]
     current_sq = db.team_squads.get(team_id, [])
@@ -153,7 +158,7 @@ def build_daily_plan(session: FLSession, team_id: int, live_squad: LiveSquad) ->
         is_st = len(ordered_live) < 11
         ordered_live.append((lp, is_st))
 
-    used_pids: set[int] = set()
+    used_pids: set[int] = set(claimed_pids or ())
     used_nums: set[int] = set()
     free_idx = 0
     plan = DailyPlan(

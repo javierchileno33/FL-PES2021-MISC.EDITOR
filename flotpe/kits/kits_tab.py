@@ -103,8 +103,10 @@ class KitsTab(QWidget):
         self.team_filter.textChanged.connect(self.fill_teams)
         self.team_cb = QComboBox()
         self.team_cb.setMinimumWidth(260)
+        self.team_cb.currentIndexChanged.connect(self._on_team_or_slot_changed)
         self.slot_cb = QComboBox()
-        self.slot_cb.addItems(["p1", "p2", "p3", "g1", "g2"])
+        self.slot_cb.addItems(["p1", "p2", "p3", "p4", "g1", "g2"])
+        self.slot_cb.currentIndexChanged.connect(self._on_team_or_slot_changed)
         b_load = QPushButton("Load from FL 2027")
         b_load.clicked.connect(self.load_from_game)
         top.addWidget(QLabel("Team:"))
@@ -225,15 +227,22 @@ class KitsTab(QWidget):
         self.fill_teams()
 
     def fill_teams(self) -> None:
+        self.team_cb.blockSignals(True)
         self.team_cb.clear()
         sess = self.win.session
-        if not sess:
-            return
-        q = self.team_filter.text().strip().lower()
-        for t in sorted(sess.db.teams.values(), key=lambda x: x.name.lower()):
-            if q and q not in t.name.lower() and q not in str(t.team_id):
-                continue
-            self.team_cb.addItem(f"{t.name} ({t.team_id})", t.team_id)
+        if sess:
+            q = self.team_filter.text().strip().lower()
+            for t in sorted(sess.db.teams.values(), key=lambda x: x.name.lower()):
+                if q and q not in t.name.lower() and q not in str(t.team_id):
+                    continue
+                self.team_cb.addItem(f"{t.name} ({t.team_id})", t.team_id)
+        self.team_cb.blockSignals(False)
+        if self.team_cb.count() > 0:
+            self.load_from_game(silent=True)
+
+    def _on_team_or_slot_changed(self) -> None:
+        if self.win.session and self.team_cb.currentData() is not None:
+            self.load_from_game(silent=True)
 
     def _toggle_view(self) -> None:
         self.canvas.mode_3d = self.rb_3d.isChecked()
@@ -272,31 +281,41 @@ class KitsTab(QWidget):
         cfg["ShortsNumberSide"] = str(self.sp_short_side.currentIndex())
         return cfg
 
-    def load_from_game(self) -> None:
+    def load_from_game(self, silent: bool = False) -> None:
         sess = self.win.session
         tid = self.team_cb.currentData()
         if not sess or tid is None:
             return
         slot = self.slot_cb.currentText()
-        alt = {"p1": ("p1", "1st"), "p2": ("p2", "2nd"), "p3": ("p3", "3rd"), "g1": ("g1", "gk1st"), "g2": ("g2", "gk2nd")}[slot]
+        alt = {
+            "p1": ("p1", "1st"),
+            "p2": ("p2", "2nd"),
+            "p3": ("p3", "3rd"),
+            "p4": ("p4", "4th"),
+            "g1": ("g1", "gk1st"),
+            "g2": ("g2", "gk2nd"),
+        }.get(slot, (slot,))
         entries = sess.kits.list_kits(int(tid))
         chosen = next((e for e in entries if e.slot.lower() in alt), None) or (entries[0] if entries else None)
         if chosen is None:
-            QMessageBox.information(self, "Kits", f"No kit found for team {tid} slot {slot}.")
+            if not silent:
+                QMessageBox.information(self, "Kits", f"No kit found for team {tid} slot {slot}.")
+            else:
+                self.win.set_status(f"No kit found for team {tid} (slot {slot}).")
             return
         img = sess.kits.load_image(chosen)
         if img is None:
-            QMessageBox.warning(self, "Kits", "Failed to decode kit FTEX texture.")
+            if not silent:
+                QMessageBox.warning(self, "Kits", "Failed to decode kit FTEX texture.")
             return
         self.current_kit = img.convert("RGBA")
         if self.current_kit.size != (2048, 2048):
             self.current_kit = self.current_kit.resize((2048, 2048), Image.LANCZOS)
         self.canvas.set_kit(self.current_kit)
-        if chosen.disk_path:
-            cfg_p = os.path.join(os.path.dirname(chosen.disk_path), "config.txt")
-            if os.path.isfile(cfg_p):
-                self._apply_cfg_to_ui(kitmaker.parse_config(cfg_p))
-        self.win.set_status(f"Loaded kit {chosen.slot} ({chosen.source}) for team {tid}.")
+        cfg_p = chosen.config_path or (os.path.join(os.path.dirname(chosen.disk_path), "config.txt") if chosen.disk_path else "")
+        if cfg_p and os.path.isfile(cfg_p):
+            self._apply_cfg_to_ui(kitmaker.parse_config(cfg_p))
+        self.win.set_status(f"Loaded kit {chosen.label} ({chosen.source}: {chosen.where}) for team {tid}.")
 
     def new_plain_kit(self) -> None:
         c = QColorDialog.getColor(parent=self, title="Choose Shirt Base Colour")

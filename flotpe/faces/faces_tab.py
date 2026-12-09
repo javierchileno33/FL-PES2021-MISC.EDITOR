@@ -26,9 +26,18 @@ from PySide6.QtWidgets import (
 from . import facemaker, fpk
 
 
-def _pil_to_pm(img: Image.Image) -> QPixmap:
-    rgba = img.convert("RGBA")
-    q = QImage(rgba.tobytes("raw", "RGBA"), rgba.width, rgba.height, rgba.width * 4, QImage.Format_RGBA8888)
+def _pil_to_pm(img: Image.Image, ignore_alpha: bool = True) -> QPixmap:
+    """Convert PIL Image to QPixmap.
+
+    Fox Engine face_bsm_alp.ftex stores a hair/beard mask in the alpha channel (0 on skin!),
+    so previewing face textures as opaque RGB avoids hiding the skin.
+    """
+    if ignore_alpha:
+        rgb = img.convert("RGB")
+        q = QImage(rgb.tobytes("raw", "RGB"), rgb.width, rgb.height, rgb.width * 3, QImage.Format_RGB888)
+    else:
+        rgba = img.convert("RGBA")
+        q = QImage(rgba.tobytes("raw", "RGBA"), rgba.width, rgba.height, rgba.width * 4, QImage.Format_RGBA8888)
     return QPixmap.fromImage(q.copy())
 
 
@@ -67,12 +76,17 @@ class FacesTab(QWidget):
         for lbl, rel in fpk.FACE_TEXTURES:
             self.tex_cb.addItem(lbl, rel)
         self.tex_cb.currentIndexChanged.connect(self.refresh_texture)
+        self.cb_alpha = QCheckBox("Apply alpha channel (mask)")
+        self.cb_alpha.setChecked(False)
+        self.cb_alpha.setToolTip("Fox Engine face_bsm_alp.ftex uses alpha=0 for skin and alpha=255 for hair/beard mask.")
+        self.cb_alpha.toggled.connect(self.refresh_texture)
         b_export = QPushButton("Export Texture PNG...")
         b_export.clicked.connect(self.export_texture)
         b_replace = QPushButton("Replace face_bsm_alp from PNG...")
         b_replace.clicked.connect(self.replace_from_png)
         top_bar.addWidget(QLabel("Texture:"))
         top_bar.addWidget(self.tex_cb)
+        top_bar.addWidget(self.cb_alpha)
         top_bar.addStretch(1)
         top_bar.addWidget(b_export)
         top_bar.addWidget(b_replace)
@@ -168,7 +182,10 @@ class FacesTab(QWidget):
             return
         if rel.endswith("face_bsm_alp.ftex"):
             self.current_albedo = img.convert("RGBA")
-        pm = _pil_to_pm(img).scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        ignore_alpha = (not self.cb_alpha.isChecked()) and (not rel.endswith("hair_parts_bsm_alp.ftex"))
+        pm = _pil_to_pm(img, ignore_alpha=ignore_alpha).scaled(
+            self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+        )
         self.preview.setPixmap(pm)
 
     def export_texture(self) -> None:
