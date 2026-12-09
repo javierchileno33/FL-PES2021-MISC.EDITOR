@@ -239,7 +239,7 @@ class FLSession:
         self.modified_teams.add(team_id)
 
     def mark_squad_modified(self, team_id: int) -> None:
-        self.db.dirty_tables.add("PlayerAssignment.bin")
+        self.db.dirty_tables.add("PlayerAssignment")
         self.modified_squads.add(team_id)
 
     def update_formation(self, team_id: int, variant: int, slots) -> None:
@@ -256,11 +256,12 @@ class FLSession:
         if save_livecpk and self.db.dirty_tables:
             out_pesdb = os.path.join(self.output_livecpk_dir, "common", "etc", "pesdb")
             os.makedirs(out_pesdb, exist_ok=True)
-            for fname in sorted(self.db.dirty_tables):
+            for name in sorted(self.db.dirty_tables):
+                fname = name if name.endswith(".bin") else f"{name}.bin"
                 dst = os.path.join(out_pesdb, fname)
                 if os.path.isfile(dst):
                     backup.make_backup(dst, backup_root)
-            written = self.db.save_tables(out_pesdb)
+            written = self.db.write_livecpk(self.output_livecpk_dir)
             saved.extend(written)
             if self.sider_dir:
                 ensure_sider_livecpk_root(self.sider_dir, LIVECPK_ROOT_NAME, backup_root)

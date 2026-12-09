@@ -187,7 +187,25 @@ def test_real_fl2027_readonly():
         emb = zsrc.get_emblem(71581)
         kits = zsrc.get_kits(71581)
         assert emb is not None and len(kits) >= 2
-        print(f"[OK] GigaPack-1.0.zip direct read: {len(zsrc.teams)} teams, {len(zsrc.leagues)} leagues, 71581 kits={list(kits.keys())}")
+        # Test replacing an FL 2027 league in an isolated temp output_livecpk_dir (never touches real game!)
+        with tempfile.TemporaryDirectory() as tmp_out:
+            tmp_sess = FLSession(gd, output_livecpk_dir=tmp_out)
+            tmp_sess.sider_dir = ""  # avoid touching real sider.ini / content/kits
+            src_lg = zsrc.teams[71581].league
+            src_clubs = [t for t in zsrc.teams.values() if t.league == src_lg][:2]
+            dst_cid = next(cid for cid, c in tmp_sess.db.competitions.items() if c.is_league and len(tmp_sess.db.comp_teams.get(cid, [])) >= 2)
+            dst_tids = tmp_sess.db.comp_teams[dst_cid][:2]
+            logs = steal.steal_whole_league(
+                zsrc, tmp_sess, src_lg, dst_cid,
+                list(zip(src_clubs, dst_tids)),
+                new_league_name="Test Replaced League",
+                steal_kits=False,
+                save_now=True,
+            )
+            assert any("Saved" in l for l in logs)
+            assert os.path.isfile(os.path.join(tmp_out, "common", "etc", "pesdb", "CompetitionRegulation.bin"))
+            assert os.path.isfile(os.path.join(tmp_out, "common", "etc", "pesdb", "PlayerAssignment.bin"))
+        print(f"[OK] GigaPack-1.0.zip direct read + Whole League replace test: {len(zsrc.teams)} teams, {len(zsrc.leagues)} leagues")
     win.close()
     win.deleteLater()
     app.processEvents()

@@ -10,7 +10,7 @@ import zipfile
 from PIL import Image
 
 from ..core import backup, ftex
-from ..core.gamefiles import CREST_PATTERNS, GameFiles
+from ..core.gamefiles import COMP_LOGO_DIR, COMP_LOGO_PATTERNS, CREST_PATTERNS, GameFiles
 from ..core.kits import KitsManager, _MAP_PLAIN_RE, _MAP_QUOTED_RE
 from ..core.pesdb import (
     ABIL_BITS,
@@ -128,6 +128,29 @@ class ZipWorldAdapter:
                 return data
         return None
 
+    def read_comp_logo(self, cid: int) -> bytes | None:
+        for pat in COMP_LOGO_PATTERNS:
+            data = self.read(COMP_LOGO_DIR + (pat % cid))
+            if data:
+                return data
+        return None
+
+    def get_league_logo(self, league_name: str) -> Image.Image | None:
+        cid = self.league_comp_ids.get(league_name)
+        if cid is None:
+            return None
+        data = None
+        if self._zip_world is not None:
+            data = self._zip_world.read_comp_logo(cid)
+        elif self._gf is not None:
+            data = self._gf.read_comp_logo(cid)
+        if data:
+            try:
+                return Image.open(io.BytesIO(data)).convert("RGBA")
+            except Exception:
+                return None
+        return None
+
     def get_kits(self, tid: int) -> dict[str, Image.Image]:
         out: dict[str, Image.Image] = {}
         base_dir = self.kit_map.get(tid)
@@ -159,6 +182,7 @@ class StealSource:
         self.path = path
         self.teams: dict[int, SourceTeam] = {}
         self.leagues: list[str] = []
+        self.league_comp_ids: dict[str, int] = {}
         self._wepes_files: WepesFiles | None = None
         self._gf: GameFiles | None = None
         self._kits: KitsManager | None = None
@@ -214,11 +238,12 @@ class StealSource:
                 self._kits = KitsManager(self._gf, sider_dir=sider if os.path.isdir(sider) else "")
             else:
                 db = PesDatabase(self.path)
-            # Map team -> primary league name
+            # Map team -> primary league name & comp_id
             team_league: dict[int, str] = {}
             for cid, comp in db.competitions.items():
                 if comp.is_league or comp.is_national_group:
                     lname = comp.display_name("en")
+                    self.league_comp_ids.setdefault(lname, cid)
                     for tid in db.comp_teams.get(cid, []):
                         team_league.setdefault(tid, lname)
             for tid, t in db.teams.items():
@@ -275,6 +300,22 @@ class StealSource:
                     return ftex.load_any_image(data)
                 except Exception:
                     return None
+        return None
+
+    def get_league_logo(self, league_name: str) -> Image.Image | None:
+        cid = self.league_comp_ids.get(league_name)
+        if cid is None:
+            return None
+        data = None
+        if self._zip_world is not None:
+            data = self._zip_world.read_comp_logo(cid)
+        elif self._gf is not None:
+            data = self._gf.read_comp_logo(cid)
+        if data:
+            try:
+                return Image.open(io.BytesIO(data)).convert("RGBA")
+            except Exception:
+                return None
         return None
 
     def get_kits(self, tid: int) -> dict[str, Image.Image]:
@@ -471,6 +512,26 @@ def _apply_source_stats(prec: PlayerRecord, sp: SourcePlayer) -> None:
         prec.skills = [1 if x else 0 for x in sp.skills]
 
 
+def install_league_logo_livecpk(session: FLSession, dst_cid: int, logo_img: Image.Image) -> list[str]:
+    """Install competition logo PNG into SiderAddons\\livecpk\\FLOTPE\\common\\render\\symbol\\emblemLc\\."""
+    logo_dir = os.path.join(session.output_livecpk_dir, "common", "render", "symbol", "emblemLc")
+    os.makedirs(logo_dir, exist_ok=True)
+    rgba = logo_img.convert("RGBA")
+    written = []
+    for suffix, size in (
+        (f"emb_{dst_cid:04d}_l.png", (256, 256)),
+        (f"emb_{dst_cid:04d}_ll.png", (256, 256)),
+        (f"emb_{dst_cid:04d}_w_l.png", (256, 256)),
+    ):
+        dst = os.path.join(logo_dir, suffix)
+        rgba.resize(size, Image.LANCZOS).save(dst, "PNG")
+        written.append(dst)
+    session.game_files.invalidate_comp_logo(dst_cid)
+    if session.sider_dir:
+        ensure_sider_livecpk_root(session.sider_dir, LIVECPK_ROOT_NAME)
+    return written
+
+
 def install_emblem_livecpk(session: FLSession, dst_tid: int, emblem_img: Image.Image) -> list[str]:
     """Install team emblem PNG into SiderAddons\\livecpk\\FLOTPE\\common\\render\\symbol\\flag\\."""
     flag_dir = os.path.join(session.output_livecpk_dir, "common", "render", "symbol", "flag")
@@ -639,6 +700,103 @@ def apply_plan(
         saved = session.save()
         log.append(f"Saved {len(saved)} file(s).")
     return log
+
+
+CREATE_NEW_TEAM = -1
+CREATE_NEW_LEAGUE = -1
+
+
+def steal_whole_league(
+    source: StealSource,
+    session: FLSession,
+    league_name: str,
+    target_comp_id: int,
+    mappings: list[tuple[SourceTeam, int]],
+    *,
+    new_league_name: str = "",
+    rename_league: bool = True,
+    steal_league_logo: bool = True,
+    custom_league_logo: Image.Image | None = None,
+    keep_existing: bool = True,
+    update_existing_stats: bool = True,
+    rename_teams: bool = True,
+    steal_emblems: bool = True,
+    steal_kits: bool = True,
+    save_now: bool = True,
+) -> list[str]:
+    """Replace an existing FL 2027 league (or create a brand-new league) with a source league."""
+    db = session.db
+    logs: list[str] = []
+    final_name = (new_league_name or league_name).strip()
+
+    # 1. Create or rename target FL 2027 league
+    template_tid = next(iter(db.teams.keys()))
+    if target_comp_id == CREATE_NEW_LEAGUE:
+        template_cid = next((cid for cid, c in db.competitions.items() if c.is_league and db.comp_teams.get(cid)), 17)
+        new_comp = db.create_new_league(
+            name=final_name,
+            template_comp_id=template_cid,
+            initial_team_ids=[],
+        )
+        dst_cid = new_comp.id
+        logs.append(f"Created new FL 2027 league '{final_name}' (ID {dst_cid}).")
+    else:
+        dst_cid = target_comp_id
+        if rename_league and final_name:
+            db.rename_competition(dst_cid, final_name)
+            logs.append(f"Renamed FL 2027 league ID {dst_cid} -> '{final_name}'.")
+        comp_tids = db.comp_teams.get(dst_cid, [])
+        if comp_tids:
+            template_tid = comp_tids[0]
+
+    # 2. League logo
+    if steal_league_logo:
+        logo = custom_league_logo or source.get_league_logo(league_name)
+        if logo is not None:
+            lfiles = install_league_logo_livecpk(session, dst_cid, logo)
+            logs.append(f"League logo installed ({len(lfiles)} PNGs in livecpk\\FLOTPE\\...\\emblemLc).")
+        else:
+            logs.append("League logo not found in source (skipped).")
+
+    # 3. Steal each mapped club (creating new clubs if mapped to CREATE_NEW_TEAM or creating a new league)
+    claimed: set[int] = set()
+    for st, mapped_tid in mappings:
+        if target_comp_id == CREATE_NEW_LEAGUE or mapped_tid == CREATE_NEW_TEAM:
+            new_t = db.create_new_team(
+                source_tid=template_tid,
+                name=st.name,
+                short_name=(st.short_name or st.name[:3]).upper(),
+                target_comp_id=dst_cid,
+            )
+            dst_tid = new_t.id
+            session.mark_team_modified(dst_tid)
+            logs.append(f"Created club '{st.name}' (ID {dst_tid}) in league {dst_cid}.")
+        else:
+            dst_tid = mapped_tid
+            if dst_cid > 0 and dst_tid not in db.comp_teams.get(dst_cid, []):
+                db.add_team_to_comp(dst_tid, dst_cid, remove_from_other_league=True)
+
+        plan = build_plan(st, session, dst_tid, keep_existing=keep_existing, claimed_pids=claimed)
+        for row in plan.rows:
+            if row.target_pid is not None:
+                claimed.add(row.target_pid)
+        res = apply_plan(
+            plan,
+            source,
+            session,
+            update_existing_stats=update_existing_stats,
+            rename_team=rename_teams,
+            steal_emblem=steal_emblems,
+            steal_kits=steal_kits,
+            save_now=False,
+        )
+        logs.append(f"=== {st.name} -> {dst_tid} ===")
+        logs.extend(res)
+
+    if save_now:
+        saved = session.save()
+        logs.append(f"Whole league complete. Saved {len(saved)} file(s).")
+    return logs
 
 
 def detect_source_kind(folder: str) -> str:

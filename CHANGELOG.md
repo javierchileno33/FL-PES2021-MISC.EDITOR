@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.7
+- **Stealer — Whole League Replacement & Creation**: `STEAL WHOLE LEAGUE...` now lets you pick an **entire FL 2027 league to replace** (auto-mapping every club slot-by-slot, renaming the league in `CompetitionRegulation.bin`, stealing/installing the league logo `emblemLc/emb_XXXX_l.png`, and creating extra clubs if the source league is larger) or **create a brand-new league** (`create_new_league` + `create_new_team`).
+- **Core `pesdb` & `session`**: synced full competition/league/team creation & editing support from `PES2021-Editor-AIo` and fixed `FLSession.save()` to call `db.write_livecpk()` with clean table names (`PlayerAssignment`, `Competition`, `CompetitionEntry`, `CompetitionRegulation`, etc.).
+
 ## 0.0.6
 - **Stealer**: added direct **GigaPack / FL Mod Studio World Pack (`.zip`)** source reader (`ZipWorldAdapter`) — steals individual clubs or whole leagues (squads, players, emblems, and 2048×2048 FTEX kits) straight from `GigaPack-1.0.zip` into a clean FL 2027 without unpacking the zip or installing the full megapack.
 

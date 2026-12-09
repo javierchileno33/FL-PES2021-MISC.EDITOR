@@ -2,6 +2,7 @@
 
 import os
 
+from PIL import Image
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
@@ -30,25 +31,76 @@ from . import steal
 
 
 class WholeLeagueDialog(QDialog):
-    """Map every team of a source league to a target FL 2027 club and steal them in batch."""
+    """Replace an entire FL 2027 league (or create a new league) with a source league, renaming & stealing logo."""
 
     def __init__(self, parent, source: steal.StealSource, session, league_name: str):
         super().__init__(parent)
         self.setWindowTitle(f"Steal Whole League — {league_name}")
-        self.resize(840, 560)
+        self.resize(900, 640)
         self.source = source
         self.session = session
+        self.league_name = league_name
+        self.custom_logo: Image.Image | None = None
         self.src_teams = sorted(
             [t for t in source.teams.values() if t.league == league_name],
             key=lambda t: t.name.lower(),
         )
         self.dst_teams = sorted(session.db.teams.values(), key=lambda t: t.name.lower())
-        dst_by_norm = {steal._norm(t.name): t.team_id for t in self.dst_teams}
 
         v = QVBoxLayout(self)
-        v.addWidget(QLabel(f"Map source teams in '{league_name}' to Football Life 2027 clubs:"))
+
+        # Target FL 2027 league selector (replace existing league OR create brand-new league)
+        lg_row = QHBoxLayout()
+        lg_row.addWidget(QLabel("Target FL 2027 league:"))
+        self.target_league_cb = QComboBox()
+        fl_leagues = [
+            (cid, c.display_name("es") or c.display_name("en") or c.code, session.db.comp_teams.get(cid, []))
+            for cid, c in session.db.competitions.items()
+            if c.is_league and session.db.comp_teams.get(cid)
+        ]
+        fl_leagues.sort(key=lambda x: x[1].lower())
+        match_lg_idx = 0
+        norm_src_lg = steal._norm(league_name)
+        for i, (cid, lname, tids) in enumerate(fl_leagues):
+            self.target_league_cb.addItem(f"Replace: {lname} ({len(tids)} clubs, ID {cid})", cid)
+            if steal._norm(lname) == norm_src_lg:
+                match_lg_idx = i
+        self.target_league_cb.addItem("+ Create NEW league in FL 2027 (creates new clubs)", steal.CREATE_NEW_LEAGUE)
+        self.target_league_cb.setCurrentIndex(match_lg_idx)
+        self.target_league_cb.currentIndexChanged.connect(self._auto_map_to_target_league)
+        lg_row.addWidget(self.target_league_cb, 1)
+        v.addLayout(lg_row)
+
+        # League rename & logo controls
+        opt_row = QHBoxLayout()
+        self.cb_rename_lg = QCheckBox("Rename target league:")
+        self.cb_rename_lg.setChecked(True)
+        self.ed_lg_name = QLineEdit(league_name)
+        self.cb_lg_logo = QCheckBox("Steal league logo (emblemLc)")
+        self.cb_lg_logo.setChecked(True)
+        b_logo = QPushButton("Custom Logo PNG...")
+        b_logo.clicked.connect(self._pick_custom_logo)
+        opt_row.addWidget(self.cb_rename_lg)
+        opt_row.addWidget(self.ed_lg_name, 1)
+        opt_row.addWidget(self.cb_lg_logo)
+        opt_row.addWidget(b_logo)
+        v.addLayout(opt_row)
+
+        club_opt_row = QHBoxLayout()
+        self.cb_rename_clubs = QCheckBox("Rename replaced clubs")
+        self.cb_rename_clubs.setChecked(True)
+        self.cb_emblems = QCheckBox("Steal club emblems")
+        self.cb_emblems.setChecked(True)
+        self.cb_kits = QCheckBox("Steal club kits")
+        self.cb_kits.setChecked(True)
+        club_opt_row.addWidget(self.cb_rename_clubs)
+        club_opt_row.addWidget(self.cb_emblems)
+        club_opt_row.addWidget(self.cb_kits)
+        club_opt_row.addStretch(1)
+        v.addLayout(club_opt_row)
+
         self.table = QTableWidget(len(self.src_teams), 3)
-        self.table.setHorizontalHeaderLabels(["Source team", "Players", "Target FL 2027 team"])
+        self.table.setHorizontalHeaderLabels(["Source club", "Players", "Target FL 2027 slot / club"])
         self.table.verticalHeader().setVisible(False)
         self.combos: list[QComboBox] = []
 
@@ -57,25 +109,68 @@ class WholeLeagueDialog(QDialog):
             self.table.setItem(r, 1, QTableWidgetItem(str(len(st.players))))
             cb = QComboBox()
             cb.addItem("-- Skip --", None)
-            match_idx = 0
-            norm_s = steal._norm(st.name)
-            matched_tid = dst_by_norm.get(norm_s)
-            for i, dt in enumerate(self.dst_teams, start=1):
+            cb.addItem("+ Create NEW club in target league", steal.CREATE_NEW_TEAM)
+            for dt in self.dst_teams:
                 cb.addItem(f"{dt.name} ({dt.team_id})", dt.team_id)
-                if matched_tid == dt.team_id:
-                    match_idx = i
-            cb.setCurrentIndex(match_idx)
             self.combos.append(cb)
             self.table.setCellWidget(r, 2, cb)
         self.table.resizeColumnsToContents()
-        self.table.setColumnWidth(2, 320)
+        self.table.setColumnWidth(2, 360)
         v.addWidget(self.table, 1)
 
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        bb.button(QDialogButtonBox.Ok).setText("Steal mapped teams")
+        bb.button(QDialogButtonBox.Ok).setText("REPLACE / STEAL WHOLE LEAGUE")
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         v.addWidget(bb)
+
+        self._auto_map_to_target_league()
+
+    def _pick_custom_logo(self) -> None:
+        p, _ = QFileDialog.getOpenFileName(self, "Select League Logo PNG", "", "Images (*.png *.webp *.jpg)")
+        if p:
+            self.custom_logo = Image.open(p).convert("RGBA")
+            self.cb_lg_logo.setChecked(True)
+
+    def _select_combo_data(self, cb: QComboBox, val) -> None:
+        for i in range(cb.count()):
+            if cb.itemData(i) == val:
+                cb.setCurrentIndex(i)
+                return
+
+    def _auto_map_to_target_league(self) -> None:
+        target_cid = self.target_league_cb.currentData()
+        if target_cid == steal.CREATE_NEW_LEAGUE:
+            for cb in self.combos:
+                self._select_combo_data(cb, steal.CREATE_NEW_TEAM)
+            return
+
+        league_tids = [
+            tid for tid in self.session.db.comp_teams.get(int(target_cid), [])
+            if tid in self.session.db.teams
+        ]
+        by_norm = {steal._norm(self.session.db.teams[tid].name): tid for tid in league_tids}
+        used: set[int] = set()
+        assigned: dict[int, int] = {}
+
+        # 1. Exact name matches inside the target league first
+        for idx, st in enumerate(self.src_teams):
+            mtid = by_norm.get(steal._norm(st.name))
+            if mtid is not None and mtid not in used:
+                assigned[idx] = mtid
+                used.add(mtid)
+
+        # 2. Fill remaining clubs of the target league slot-by-slot
+        rem_tids = [tid for tid in league_tids if tid not in used]
+        ri = 0
+        for idx, cb in enumerate(self.combos):
+            if idx in assigned:
+                self._select_combo_data(cb, assigned[idx])
+            elif ri < len(rem_tids):
+                self._select_combo_data(cb, rem_tids[ri])
+                ri += 1
+            else:
+                self._select_combo_data(cb, steal.CREATE_NEW_TEAM)
 
     def mappings(self) -> list[tuple[steal.SourceTeam, int]]:
         out = []
@@ -341,26 +436,26 @@ class StealerTab(QWidget):
         dlg = WholeLeagueDialog(self, self.source, self.win.session, lg)
         if dlg.exec() != QDialog.Accepted:
             return
-        claimed: set[int] = set()
-        logs: list[str] = []
-        for st, dst_tid in dlg.mappings():
-            plan = steal.build_plan(st, self.win.session, dst_tid, keep_existing=self.cb_keep.isChecked(), claimed_pids=claimed)
-            for row in plan.rows:
-                if row.target_pid is not None:
-                    claimed.add(row.target_pid)
-            res = steal.apply_plan(
-                plan,
+        try:
+            logs = steal.steal_whole_league(
                 self.source,
                 self.win.session,
+                lg,
+                int(dlg.target_league_cb.currentData()),
+                dlg.mappings(),
+                new_league_name=dlg.ed_lg_name.text().strip(),
+                rename_league=dlg.cb_rename_lg.isChecked(),
+                steal_league_logo=dlg.cb_lg_logo.isChecked(),
+                custom_league_logo=dlg.custom_logo,
+                keep_existing=self.cb_keep.isChecked(),
                 update_existing_stats=self.cb_stats.isChecked(),
-                rename_team=self.cb_rename.isChecked(),
-                steal_emblem=self.cb_emblem.isChecked(),
-                steal_kits=self.cb_kits.isChecked(),
-                save_now=False,
+                rename_teams=dlg.cb_rename_clubs.isChecked(),
+                steal_emblems=dlg.cb_emblems.isChecked(),
+                steal_kits=dlg.cb_kits.isChecked(),
+                save_now=True,
             )
-            logs.append(f"=== {st.name} -> {dst_tid} ===")
-            logs.extend(res)
-        saved = self.win.session.save()
-        logs.append(f"Batch complete. Saved {len(saved)} file(s).")
-        self.report.setPlainText("\n".join(logs))
-        self.win.set_status(f"Whole league '{lg}' stolen into FL 2027.")
+            self.report.setPlainText("\n".join(logs))
+            self.fill_target_teams()
+            self.win.set_status(f"Whole league '{lg}' stolen into FL 2027.")
+        except Exception as exc:
+            QMessageBox.critical(self, "Steal Whole League Error", str(exc))
