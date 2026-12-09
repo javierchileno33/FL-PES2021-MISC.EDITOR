@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.8
+- **FTEX BC7 (`fmt=11`) fix**: `ftex.to_image()` now reads the exact Fox Engine pixel format field (`+8`) and decodes **BC7 (`fmt=11`)** via a DX10 DDS header (`DXGI_FORMAT_BC7_UNORM = 98`), fixing rainbow/confetti corruption on BC7 kits (e.g. GigaPack / Primera B de Chile).
+- **Stealer lossless kit copy**: stealing kits from GigaPack / World Pack `.zip` now copies original `.ftex` files + `_back`/`_leg`/`_name` fonts + `config.txt` byte-for-byte (preserving BC7/DXT5 and all 12 mipmaps without re-encoding).
+
 ## 0.0.7
 - **Stealer — Whole League Replacement & Creation**: `STEAL WHOLE LEAGUE...` now lets you pick an **entire FL 2027 league to replace** (auto-mapping every club slot-by-slot, renaming the league in `CompetitionRegulation.bin`, stealing/installing the league logo `emblemLc/emb_XXXX_l.png`, and creating extra clubs if the source league is larger) or **create a brand-new league** (`create_new_league` + `create_new_team`).
 - **Core `pesdb` & `session`**: synced full competition/league/team creation & editing support from `PES2021-Editor-AIo` and fixed `FLSession.save()` to call `db.write_livecpk()` with clean table names (`PlayerAssignment`, `Competition`, `CompetitionEntry`, `CompetitionRegulation`, etc.).

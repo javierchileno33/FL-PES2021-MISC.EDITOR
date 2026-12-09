@@ -106,13 +106,13 @@ class ZipWorldAdapter:
                         self.kit_map[tid] = self.kit_root + rel + "/"
                 break
 
-        # Pre-index kit texture files by folder prefix for O(1) lookup
+        # Pre-index all files inside kit_root by folder prefix for O(1) lookup (FTEX + config.txt)
         self._kit_files_by_dir: dict[str, list[str]] = {}
         if self.kit_root:
             kr_low = self.kit_root.lower()
             for n in self._names:
                 nl = n.lower()
-                if nl.startswith(kr_low) and nl.endswith(".ftex"):
+                if nl.startswith(kr_low) and not n.endswith("/"):
                     parent = n.rsplit("/", 1)[0] + "/"
                     self._kit_files_by_dir.setdefault(parent.lower(), []).append(n)
 
@@ -151,6 +151,26 @@ class ZipWorldAdapter:
                 return None
         return None
 
+    def get_raw_kit_files(self, tid: int) -> dict[str, dict[str, bytes]]:
+        """Return raw lossless kit files per slot: {slot: {filename: raw_bytes}} (preserves BC7/DXT5, mips, fonts, config.txt)."""
+        out: dict[str, dict[str, bytes]] = {}
+        base_dir = self.kit_map.get(tid)
+        if not base_dir:
+            return out
+        for slot in ("p1", "p2", "p3", "p4", "g1", "g2"):
+            sdir = (base_dir + slot + "/").lower()
+            files = self._kit_files_by_dir.get(sdir, [])
+            if not files:
+                continue
+            slot_files: dict[str, bytes] = {}
+            for f in sorted(files):
+                fn = f.rsplit("/", 1)[-1]
+                if fn.lower().endswith((".ftex", ".txt", ".ini")):
+                    slot_files[fn] = self.zf.read(f)
+            if slot_files:
+                out[slot] = slot_files
+        return out
+
     def get_kits(self, tid: int) -> dict[str, Image.Image]:
         out: dict[str, Image.Image] = {}
         base_dir = self.kit_map.get(tid)
@@ -162,6 +182,8 @@ class ZipWorldAdapter:
             tex_cand = None
             for f in sorted(files):
                 fn = f.rsplit("/", 1)[-1].lower()
+                if not fn.endswith(".ftex"):
+                    continue
                 if any(s in fn for s in ("_back", "_chest", "_leg", "_name", "_srm", "_nrm", "_mask")):
                     continue
                 tex_cand = f
@@ -317,6 +339,11 @@ class StealSource:
             except Exception:
                 return None
         return None
+
+    def get_raw_kit_files(self, tid: int) -> dict[str, dict[str, bytes]]:
+        if self._zip_world is not None:
+            return self._zip_world.get_raw_kit_files(tid)
+        return {}
 
     def get_kits(self, tid: int) -> dict[str, Image.Image]:
         """Return dict mapping slot ('p1','p2','p3','g1') -> PIL Image (RGBA)."""
@@ -548,6 +575,54 @@ def install_emblem_livecpk(session: FLSession, dst_tid: int, emblem_img: Image.I
     return written
 
 
+def install_raw_kits_sider(
+    session: FLSession,
+    dst_tid: int,
+    team_name: str,
+    raw_slots: dict[str, dict[str, bytes]],
+) -> list[str]:
+    """Install lossless raw FTEX + fonts + config.txt slots into SiderAddons\\content\\kits\\FLOTPE and update map.txt."""
+    if not raw_slots or not session.sider_dir:
+        return []
+    safe_team = re.sub(r'[<>:"/\\|?*]+', "_", team_name).strip() or f"team_{dst_tid}"
+    rel_team = os.path.join("FLOTPE", f"{dst_tid}_{safe_team}")
+    kits_root = os.path.join(session.sider_dir, "content", "kits")
+    team_dir = os.path.join(kits_root, rel_team)
+    os.makedirs(team_dir, exist_ok=True)
+
+    written = []
+    for slot, files in raw_slots.items():
+        slot_dir = os.path.join(team_dir, slot)
+        os.makedirs(slot_dir, exist_ok=True)
+        for fn, blob in files.items():
+            dst = os.path.join(slot_dir, fn)
+            with open(dst, "wb") as fh:
+                fh.write(blob)
+            written.append(dst)
+
+    map_path = os.path.join(kits_root, "map.txt")
+    if os.path.isfile(map_path):
+        backup.make_backup(map_path)
+        with open(map_path, encoding="utf-8-sig", errors="replace") as fh:
+            lines = fh.readlines()
+    else:
+        lines = []
+    new_lines = []
+    for line in lines:
+        s = line.strip()
+        if s and not s.startswith("#") and not s.startswith(";"):
+            first = s.split(",", 1)[0].strip()
+            if first.isdigit() and int(first) == dst_tid:
+                new_lines.append("# [FL:OTPE replaced] " + line)
+                continue
+        new_lines.append(line)
+    new_lines.append(f'{dst_tid}, "{rel_team}"   # FL:OTPE\n')
+    with open(map_path, "w", encoding="utf-8") as fh:
+        fh.writelines(new_lines)
+    session.kits.refresh_sider_map()
+    return written
+
+
 def install_kits_sider(session: FLSession, dst_tid: int, team_name: str, kits_map: dict[str, Image.Image]) -> list[str]:
     """Install 2048x2048 FTEX kits into SiderAddons\\content\\kits\\FLOTPE\\<team> and update map.txt."""
     if not kits_map or not session.sider_dir:
@@ -689,12 +764,17 @@ def apply_plan(
             log.append("Emblem not found in source.")
 
     if steal_kits:
-        kmap = source.get_kits(plan.src_team.tid)
-        if kmap:
-            files = install_kits_sider(session, dst_tid, dst_team.name, kmap)
-            log.append(f"Kits installed ({len(files)} FTEX in Sider content\\kits\\FLOTPE).")
+        raw_kits = source.get_raw_kit_files(plan.src_team.tid)
+        if raw_kits:
+            files = install_raw_kits_sider(session, dst_tid, dst_team.name, raw_kits)
+            log.append(f"Kits installed losslessly ({len(files)} file(s) in Sider content\\kits\\FLOTPE).")
         else:
-            log.append("Kits not found in source.")
+            kmap = source.get_kits(plan.src_team.tid)
+            if kmap:
+                files = install_kits_sider(session, dst_tid, dst_team.name, kmap)
+                log.append(f"Kits installed ({len(files)} FTEX in Sider content\\kits\\FLOTPE).")
+            else:
+                log.append("Kits not found in source.")
 
     if save_now:
         saved = session.save()
