@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.2
+- Fixed `AttributeError: 'TeamRecord' object has no attribute 'team_id'` (and aligned `PlayerRecord` / `CompetitionRecord` property access) on startup when loading SP Football Life 2027.
+- Added full offscreen `MainWindow` load check against real FL 2027 in `tools/selftest.py --real`.
+
 ## 0.0.1
 - Initial port of PES 13: OTPE to **SP Football Life 2027** (Fox Engine / Sider 7).
 - **Stealer tab**: steal/import squads, starting XI, emblems, and kits from another FL/PES 2021 installation, FL Mod Studio unpacked tables, or WEPES Option File (`.ted` + `.png`) directly into FL 2027 (`livecpk\FLOTPE`, Sider `content\kits`, and `EDIT00000000`), including single-team and whole-league steal.

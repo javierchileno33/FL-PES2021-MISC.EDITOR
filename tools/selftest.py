@@ -138,8 +138,27 @@ def test_real_fl2027_readonly():
     assert len(bank.cues) > 100
     clip = bank.extract_clip(bank.cues[0].awb_id)
     assert clip and clip.startswith(b"HCA\x00")
+
+    # Full MainWindow load + all 5 tabs populated against real FL 2027 (read-only)
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    from PySide6.QtWidgets import QApplication
+    from flotpe.gui import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    win = MainWindow()
+    app.processEvents()
+    assert win.session is not None, "MainWindow failed to load FL 2027 session"
+    assert win.stealer_tab.dst_list.count() > 1000
+    assert win.kits_tab.team_cb.count() > 1000
+    assert win.faces_tab.plist.count() > 0
+    assert win.daily_tab.team_list.count() > 1000
+    assert win.commentary_tab.p_list.count() > 0
+    win.close()
+    win.deleteLater()
+    app.processEvents()
+
     print(
-        f"[OK] Real FL 2027 read-only check: {len(sess.db.teams)} teams, "
+        f"[OK] Real FL 2027 read-only check + full MainWindow: {len(sess.db.teams)} teams, "
         f"{len(sess.db.players)} players, {len(fidx.face_ids)} real faces, "
         f"{len(bank.cues)} 00_TEAM commentary cues"
     )

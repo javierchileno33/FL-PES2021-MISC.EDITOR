@@ -127,7 +127,7 @@ class StealSource:
             # Map team -> primary league name
             team_league: dict[int, str] = {}
             for cid, comp in db.competitions.items():
-                if comp.is_league() or comp.is_national_group():
+                if comp.is_league or comp.is_national_group:
                     lname = comp.display_name("en")
                     for tid in db.comp_teams.get(cid, []):
                         team_league.setdefault(tid, lname)
