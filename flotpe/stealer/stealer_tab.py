@@ -97,8 +97,13 @@ class StealerTab(QWidget):
 
         src_row = QHBoxLayout()
         self.src_kind = QComboBox()
-        self.src_kind.addItems(["WEPES Option File (.ted/.png)...", "Other FL / PES 2021 folder...", "Unpacked pesdb tables..."])
-        self.src_path = QLineEdit(readOnly=True, placeholderText="Choose a WEPES folder, another FL/PES 2021 install, or pesdb tables")
+        self.src_kind.addItems([
+            "GigaPack / FL Mod Studio World Pack (.zip)...",
+            "WEPES Option File (.ted/.png)...",
+            "Other FL / PES 2021 folder...",
+            "Unpacked pesdb tables...",
+        ])
+        self.src_path = QLineEdit(readOnly=True, placeholderText="Choose a GigaPack .zip, WEPES folder, another FL/PES 2021 install, or pesdb tables")
         b_load = QPushButton("Browse & Load...")
         b_load.clicked.connect(self.browse_source)
         src_row.addWidget(QLabel("Steal from"))
@@ -202,24 +207,34 @@ class StealerTab(QWidget):
         self.fill_target_teams()
 
     def browse_source(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Select Source Folder")
-        if not folder:
-            return
         idx = self.src_kind.currentIndex()
-        kind = "wepes" if idx == 0 else ("game" if idx == 1 else "tables")
-        if kind == "wepes" and not steal.has_teds(folder):
-            kind = steal.detect_source_kind(folder)
+        if idx == 0:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Select GigaPack / FL Mod Studio World Pack (.zip)", "", "World Pack ZIP (*.zip)"
+            )
+            if not path:
+                return
+            kind = "zip_world"
+        else:
+            path = QFileDialog.getExistingDirectory(self, "Select Source Folder")
+            if not path:
+                return
+            kind = "wepes" if idx == 1 else ("game" if idx == 2 else "tables")
+            if kind == "wepes" and not steal.has_teds(path):
+                kind = steal.detect_source_kind(path)
         try:
-            self.win.set_status(f"Loading {kind} source from {folder}...")
-            self.source = steal.StealSource(kind, folder)
-            self.src_path.setText(folder)
+            self.win.set_status(f"Loading {kind} source from {path}...")
+            self.source = steal.StealSource(kind, path)
+            self.src_path.setText(path)
             self.league_cb.blockSignals(True)
             self.league_cb.clear()
             self.league_cb.addItem("All leagues")
             self.league_cb.addItems(self.source.leagues)
             self.league_cb.blockSignals(False)
             self.fill_source_teams()
-            self.win.set_status(f"Loaded {len(self.source.teams)} source team(s) from {folder}.")
+            self.win.set_status(
+                f"Loaded {len(self.source.teams)} teams across {len(self.source.leagues)} leagues from {os.path.basename(path)}."
+            )
         except Exception as exc:
             QMessageBox.critical(self, "Source load error", str(exc))
 

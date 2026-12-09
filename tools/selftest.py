@@ -176,6 +176,18 @@ def test_real_fl2027_readonly():
     dplan = daily_updater.build_daily_plan(win.session, sample_tid, lsq)
     assert len(dplan.rows) == 2 and dplan.rows[0].is_starter
     assert win.commentary_tab.p_list.count() > 0
+
+    # Optional read-only check on GigaPack-1.0.zip if present in Downloads
+    giga = r"C:\Users\Javier\Downloads\SPFL27\GigaPack-1.0.zip"
+    if os.path.isfile(giga):
+        from flotpe.stealer import steal
+        zsrc = steal.StealSource("zip_world", giga)
+        assert len(zsrc.teams) > 4000 and len(zsrc.leagues) > 100
+        # Verify emblem + kits decode directly from zip for an injected club (71581)
+        emb = zsrc.get_emblem(71581)
+        kits = zsrc.get_kits(71581)
+        assert emb is not None and len(kits) >= 2
+        print(f"[OK] GigaPack-1.0.zip direct read: {len(zsrc.teams)} teams, {len(zsrc.leagues)} leagues, 71581 kits={list(kits.keys())}")
     win.close()
     win.deleteLater()
     app.processEvents()

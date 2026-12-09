@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.0.6
+- **Stealer**: added direct **GigaPack / FL Mod Studio World Pack (`.zip`)** source reader (`ZipWorldAdapter`) — steals individual clubs or whole leagues (squads, players, emblems, and 2048×2048 FTEX kits) straight from `GigaPack-1.0.zip` into a clean FL 2027 without unpacking the zip or installing the full megapack.
+
 ## 0.0.5
 - **Daily Updater**: fixed `AttributeError: 'LiveSquad' object has no attribute 'starters'` (aligned `daily_updater.py` and `daily_tab.py` to `LiveSquad.starting_xi` and `LiveSquad.members`, plus native Transfermarkt link persistence in `save_link`).
 

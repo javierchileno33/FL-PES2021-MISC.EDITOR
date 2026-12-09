@@ -1,15 +1,17 @@
 """Stealer engine: steal squads, emblems, and kits from WEPES (.ted/.png) or another FL/PES 2021 into FL 2027."""
 
 from dataclasses import dataclass, field
+import io
 import os
 import re
 import unicodedata
+import zipfile
 
 from PIL import Image
 
 from ..core import backup, ftex
-from ..core.gamefiles import GameFiles
-from ..core.kits import KitsManager
+from ..core.gamefiles import CREST_PATTERNS, GameFiles
+from ..core.kits import KitsManager, _MAP_PLAIN_RE, _MAP_QUOTED_RE
 from ..core.pesdb import (
     ABIL_BITS,
     POS_BITS,
@@ -65,17 +67,102 @@ class SourceTeam:
     players: list[SourcePlayer] = field(default_factory=list)
 
 
+class ZipWorldAdapter:
+    """Read-only virtual GameFiles over an FL Mod Studio World Pack .zip (e.g. GigaPack-1.0.zip)."""
+
+    def __init__(self, zip_path: str):
+        self.zip_path = zip_path
+        self.zf = zipfile.ZipFile(zip_path, "r")
+        self._names = set(self.zf.namelist())
+        self._lower_map: dict[str, str] = {n.lower(): n for n in self._names}
+
+        # Detect livecpk world root (prefix before common/etc/pesdb/Team.bin)
+        self.world_prefix = ""
+        for n in self._names:
+            if n.lower().endswith("common/etc/pesdb/team.bin"):
+                self.world_prefix = n[: -len("common/etc/pesdb/Team.bin")]
+                break
+        if not self.world_prefix:
+            raise ValueError("No common/etc/pesdb/Team.bin found inside this .zip pack.")
+
+        # Detect kit-server / kits map.txt inside the zip
+        self.kit_root = ""
+        self.kit_map: dict[int, str] = {}
+        for cand in ("SiderAddons/content/kit-server/map.txt", "SiderAddons/content/kits/map.txt"):
+            actual = self._lower_map.get(cand.lower())
+            if actual:
+                self.kit_root = actual[: -len("map.txt")]
+                raw_txt = self.zf.read(actual).decode("utf-8", errors="replace")
+                for line in raw_txt.splitlines():
+                    s = line.strip()
+                    if not s or s.startswith("#") or s.startswith(";"):
+                        continue
+                    m = _MAP_QUOTED_RE.match(s) or _MAP_PLAIN_RE.match(s)
+                    if not m:
+                        continue
+                    tid = int(m.group(1))
+                    rel = m.group(2).strip().strip('"').replace("\\", "/").strip("/")
+                    if rel:
+                        self.kit_map[tid] = self.kit_root + rel + "/"
+                break
+
+        # Pre-index kit texture files by folder prefix for O(1) lookup
+        self._kit_files_by_dir: dict[str, list[str]] = {}
+        if self.kit_root:
+            kr_low = self.kit_root.lower()
+            for n in self._names:
+                nl = n.lower()
+                if nl.startswith(kr_low) and nl.endswith(".ftex"):
+                    parent = n.rsplit("/", 1)[0] + "/"
+                    self._kit_files_by_dir.setdefault(parent.lower(), []).append(n)
+
+    def read(self, inner: str) -> bytes | None:
+        rel = (self.world_prefix + inner.lstrip("/").replace("\\", "/")).lower()
+        actual = self._lower_map.get(rel)
+        return self.zf.read(actual) if actual else None
+
+    def read_crest(self, tid: int) -> bytes | None:
+        for pat in CREST_PATTERNS:
+            data = self.read("common/render/symbol/flag/" + (pat % tid))
+            if data:
+                return data
+        return None
+
+    def get_kits(self, tid: int) -> dict[str, Image.Image]:
+        out: dict[str, Image.Image] = {}
+        base_dir = self.kit_map.get(tid)
+        if not base_dir:
+            return out
+        for slot in ("p1", "p2", "p3", "p4", "g1", "g2"):
+            sdir = (base_dir + slot + "/").lower()
+            files = self._kit_files_by_dir.get(sdir, [])
+            tex_cand = None
+            for f in sorted(files):
+                fn = f.rsplit("/", 1)[-1].lower()
+                if any(s in fn for s in ("_back", "_chest", "_leg", "_name", "_srm", "_nrm", "_mask")):
+                    continue
+                tex_cand = f
+                break
+            if tex_cand:
+                try:
+                    out[slot] = ftex.to_image(self.zf.read(tex_cand)).convert("RGBA")
+                except Exception:
+                    pass
+        return out
+
+
 class StealSource:
-    """Unified read-only source wrapper for WEPES (.ted/.png), another FL/PES21 folder, or unpacked pesdb."""
+    """Unified read-only source wrapper for WEPES (.ted/.png), FL/PES21 folder, unpacked pesdb, or World Pack .zip."""
 
     def __init__(self, kind: str, path: str):
-        self.kind = kind  # "wepes" | "game" | "tables"
+        self.kind = kind  # "wepes" | "game" | "tables" | "zip_world"
         self.path = path
         self.teams: dict[int, SourceTeam] = {}
         self.leagues: list[str] = []
         self._wepes_files: WepesFiles | None = None
         self._gf: GameFiles | None = None
         self._kits: KitsManager | None = None
+        self._zip_world: ZipWorldAdapter | None = None
         self._load()
 
     def _load(self) -> None:
@@ -117,7 +204,10 @@ class StealSource:
                     players=plist,
                 )
         else:
-            if self.kind == "game":
+            if self.kind == "zip_world":
+                self._zip_world = ZipWorldAdapter(self.path)
+                db = PesDatabase(self._zip_world)
+            elif self.kind == "game":
                 sider = os.path.join(self.path, "SiderAddons")
                 self._gf = GameFiles(self.path, sider if os.path.isdir(sider) else "")
                 db = PesDatabase(self._gf)
@@ -171,6 +261,13 @@ class StealSource:
     def get_emblem(self, tid: int) -> Image.Image | None:
         if self._wepes_files is not None:
             return self._wepes_files.wepes_emblem(tid)
+        if self._zip_world is not None:
+            data = self._zip_world.read_crest(tid)
+            if data:
+                try:
+                    return Image.open(io.BytesIO(data)).convert("RGBA")
+                except Exception:
+                    return None
         if self._gf is not None:
             data = self._gf.read_crest(tid)
             if data:
@@ -183,6 +280,8 @@ class StealSource:
     def get_kits(self, tid: int) -> dict[str, Image.Image]:
         """Return dict mapping slot ('p1','p2','p3','g1') -> PIL Image (RGBA)."""
         out: dict[str, Image.Image] = {}
+        if self._zip_world is not None:
+            return self._zip_world.get_kits(tid)
         if self._wepes_files is not None:
             w_kits = self._wepes_files.wepes_kits(tid)
             slot_map = {"1st": "p1", "2nd": "p2", "3rd": "p3", "GK1st": "g1", "GK2nd": "g2"}
