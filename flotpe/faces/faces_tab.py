@@ -131,6 +131,8 @@ class FacesTab(QWidget):
         if not sess:
             return
         self.face_index = fpk.FaceIndex(sess.game_files)
+        if not self.face_index.face_ids:
+            self.only_real.setChecked(False)
         self.fill_players()
 
     def fill_players(self) -> None:

@@ -1,4 +1,4 @@
-"""Daily Updater tab (Qt) for FL: OTPE — modular League & multi-club updater (base + FL Mod Studio leagues)."""
+"""Daily Updater tab (Qt) for FL: OTPE — League & per-club Auto/Manual loaders + batch updates."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -8,10 +8,9 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -25,6 +24,84 @@ from PySide6.QtWidgets import (
 from ..core.pesdb import POS_NAMES
 from . import daily_sources as ds
 from . import daily_updater as du
+
+
+class ManualLinkDialog(QDialog):
+    """Dialog to paste a FotMob or Transfermarkt URL/ID manually for a club."""
+
+    def __init__(self, parent, title_label: str, existing_link: str = ""):
+        super().__init__(parent)
+        self.setWindowTitle(f"Manual Link — {title_label}")
+        self.resize(560, 170)
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel(f"Paste FotMob ID/URL or Transfermarkt URL for <b>{title_label}</b>:"))
+        self.url_edit = QLineEdit(existing_link)
+        self.url_edit.setPlaceholderText(
+            "e.g. https://www.fotmob.com/teams/9825/overview/arsenal  or  9825  or  Transfermarkt URL"
+        )
+        v.addWidget(self.url_edit)
+        self.cb_save = QCheckBox("Remember this link for future Auto loads")
+        self.cb_save.setChecked(True)
+        v.addWidget(self.cb_save)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Load from Link")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+
+    def link_text(self) -> str:
+        return self.url_edit.text().strip()
+
+    def remember(self) -> bool:
+        return self.cb_save.isChecked()
+
+
+class ManualLeagueLinksDialog(QDialog):
+    """Dialog to paste manual FotMob / Transfermarkt links for clubs in a league (one per row)."""
+
+    def __init__(self, parent, league_label: str, clubs: list[tuple[int, str]], saved_links: dict):
+        super().__init__(parent)
+        self.setWindowTitle(f"Manual League Links — {league_label}")
+        self.resize(780, 520)
+        self.clubs = clubs
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel(
+            f"Paste FotMob ID/URL or Transfermarkt URL for any club(s) in <b>{league_label}</b> "
+            "(leave blank to skip or use Auto):"
+        ))
+        self.table = QTableWidget(len(clubs), 2)
+        self.table.setHorizontalHeaderLabels(["Club", "Manual FotMob / Transfermarkt Link or ID"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self._edits: list[QLineEdit] = []
+        for r, (tid, tname) in enumerate(clubs):
+            self.table.setItem(r, 0, QTableWidgetItem(f"{tname} ({tid})"))
+            prev = saved_links.get(f"fl:{tid}", {})
+            prev_val = str(prev.get("url") or prev.get("fotmob_id") or "")
+            le = QLineEdit(prev_val)
+            le.setPlaceholderText("FotMob URL/ID or Transfermarkt URL...")
+            self._edits.append(le)
+            self.table.setCellWidget(r, 1, le)
+        v.addWidget(self.table, 1)
+
+        self.cb_save = QCheckBox("Remember pasted links for future Auto loads")
+        self.cb_save.setChecked(True)
+        v.addWidget(self.cb_save)
+
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Update Clubs with Links")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+
+    def links_map(self) -> dict[int, str]:
+        out: dict[int, str] = {}
+        for (tid, _tname), le in zip(self.clubs, self._edits):
+            txt = le.text().strip()
+            if txt:
+                out[tid] = txt
+        return out
 
 
 class AIImportDialog(QDialog):
@@ -53,69 +130,107 @@ class AIImportDialog(QDialog):
 
 
 class DailyTab(QWidget):
-    """Modular Daily Updater: browse by League (including FL Mod Studio injected leagues), check 1, N, or whole league."""
+    """Daily Updater with League [Auto][Manual] and per-club [Auto][Manual] loaders + batch apply."""
 
     def __init__(self, main_win):
         super().__init__()
         self.win = main_win
         self.live_squad: ds.LiveSquad | None = None
         self.plan: du.DailyPlan | None = None
-        # Modular grouping: list of (key, display_label, [team_ids])
         self._league_groups: list[tuple[str, str, list[int]]] = []
         self._checked_tids: set[int] = set()
+        self._visible_tids: list[int] = []
+        self._saved_links: dict = ds.load_links()
         self._populating = False
 
-        # Left: League selector + checkable club list
-        left = QWidget()
-        lv = QVBoxLayout(left)
-        lv.addWidget(QLabel("League (Base + FL Mod Studio)"))
-        self.league_filter = QLineEdit(placeholderText="Filter leagues (e.g. Chile, Premier, Kuwait)...")
-        self.league_filter.textChanged.connect(self._fill_league_combo)
-        self.league_cb = QComboBox()
-        self.league_cb.currentIndexChanged.connect(self.fill_teams)
-        lv.addWidget(self.league_filter)
-        lv.addWidget(self.league_cb)
-
-        lv.addWidget(QLabel("Clubs (check 1, several, or whole league)"))
-        self.filter_edit = QLineEdit(placeholderText="Filter clubs...")
-        self.filter_edit.textChanged.connect(self.fill_teams)
-        self.team_list = QListWidget()
-        self.team_list.itemChanged.connect(self._on_item_checked)
-        lv.addWidget(self.filter_edit)
-        lv.addWidget(self.team_list, 1)
-
-        sel_row = QHBoxLayout()
-        b_sel_lg = QPushButton("Select League")
-        b_sel_lg.setToolTip("Check all visible clubs in the current league")
-        b_sel_lg.clicked.connect(self.select_visible_league)
-        b_unsel_lg = QPushButton("Uncheck League")
-        b_unsel_lg.clicked.connect(self.unselect_visible_league)
-        b_clear = QPushButton("Clear All")
-        b_clear.clicked.connect(self.clear_all_checked)
-        sel_row.addWidget(b_sel_lg)
-        sel_row.addWidget(b_unsel_lg)
-        sel_row.addWidget(b_clear)
-        lv.addLayout(sel_row)
-
-        self.checked_lbl = QLabel("Checked: 0 club(s)")
-        self.checked_lbl.setStyleSheet("font-weight:bold;")
-        lv.addWidget(self.checked_lbl)
-
-        # Right: source controls + dry-run plan table + single/batch apply
-        right = QWidget()
-        rv = QVBoxLayout(right)
-
-        src_row = QHBoxLayout()
+        # Top source bar
+        top_bar = QHBoxLayout()
         self.src_cb = QComboBox()
         self.src_cb.addItems(["FotMob (live)", "Transfermarkt (live)", "AI JSON Prompt / Import"])
-        self.override_url = QLineEdit(placeholderText="Optional FotMob ID/URL or Transfermarkt URL (single club)")
-        b_fetch = QPushButton("Preview Highlighted Club")
-        b_fetch.clicked.connect(self.fetch_squad)
-        src_row.addWidget(QLabel("Source:"))
-        src_row.addWidget(self.src_cb)
-        src_row.addWidget(self.override_url, 1)
-        src_row.addWidget(b_fetch)
-        rv.addLayout(src_row)
+        self.cb_stats = QCheckBox("Also overwrite abilities of matched FL 2027 players")
+        top_bar.addWidget(QLabel("Default Auto Source:"))
+        top_bar.addWidget(self.src_cb)
+        top_bar.addSpacing(12)
+        top_bar.addWidget(self.cb_stats)
+        top_bar.addStretch(1)
+
+        # Left panel: League [Auto][Manual] + Per-club table [✓][Club][Auto][Manual]
+        left = QWidget()
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(0, 0, 0, 0)
+
+        self.league_filter = QLineEdit(placeholderText="Filter leagues (e.g. Chile, Premier, Argentina)...")
+        self.league_filter.textChanged.connect(self._fill_league_combo)
+        lv.addWidget(self.league_filter)
+
+        # League name + [Auto] [Manual] right next to it
+        lg_row = QHBoxLayout()
+        self.league_cb = QComboBox()
+        self.league_cb.currentIndexChanged.connect(self.fill_teams)
+        self.b_league_auto = QPushButton("Auto")
+        self.b_league_auto.setToolTip("Auto-load & update ALL clubs in this league")
+        self.b_league_auto.setStyleSheet(
+            "QPushButton{background:#1565c0;color:white;font-weight:bold;padding:4px 10px;border-radius:4px}"
+            "QPushButton:hover{background:#1976d2}"
+        )
+        self.b_league_auto.clicked.connect(self.auto_load_league)
+        self.b_league_manual = QPushButton("Manual")
+        self.b_league_manual.setToolTip("Open manual links window for clubs in this league")
+        self.b_league_manual.setStyleSheet("padding:4px 10px;")
+        self.b_league_manual.clicked.connect(self.manual_load_league)
+        lg_row.addWidget(self.league_cb, 1)
+        lg_row.addWidget(self.b_league_auto)
+        lg_row.addWidget(self.b_league_manual)
+        lv.addLayout(lg_row)
+
+        # Club filter + quick check controls
+        cf_row = QHBoxLayout()
+        self.filter_edit = QLineEdit(placeholderText="Filter clubs in league...")
+        self.filter_edit.textChanged.connect(self.fill_teams)
+        b_sel_all = QPushButton("All")
+        b_sel_all.setToolTip("Check all visible clubs")
+        b_sel_all.clicked.connect(self.select_visible_league)
+        b_clr = QPushButton("None")
+        b_clr.setToolTip("Clear all checked clubs")
+        b_clr.clicked.connect(self.clear_all_checked)
+        cf_row.addWidget(self.filter_edit, 1)
+        cf_row.addWidget(b_sel_all)
+        cf_row.addWidget(b_clr)
+        lv.addLayout(cf_row)
+
+        # Per-club table: [✓] [Club] [Auto] [Manual]
+        self.team_table = QTableWidget(0, 4)
+        self.team_table.setHorizontalHeaderLabels(["", "Club", "Auto", "Manual"])
+        self.team_table.verticalHeader().setVisible(False)
+        self.team_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.team_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.team_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
+        self.team_table.setColumnWidth(0, 28)
+        self.team_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.team_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Fixed)
+        self.team_table.setColumnWidth(2, 62)
+        self.team_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Fixed)
+        self.team_table.setColumnWidth(3, 68)
+        self.team_table.itemChanged.connect(self._on_table_check_changed)
+        lv.addWidget(self.team_table, 1)
+
+        self.b_batch = QPushButton("BATCH UPDATE CHECKED (0)")
+        self.b_batch.setMinimumHeight(38)
+        self.b_batch.setStyleSheet(
+            "QPushButton{background:#1565c0;color:white;font-weight:bold;border-radius:6px;padding:6px 12px}"
+            "QPushButton:hover{background:#1976d2}"
+        )
+        self.b_batch.clicked.connect(self.batch_update_checked)
+        lv.addWidget(self.b_batch)
+
+        # Right panel: Dry-run preview table + Apply + Log
+        right = QWidget()
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(0, 0, 0, 0)
+
+        self.preview_lbl = QLabel("Click Auto or Manual on any club to preview its live squad, or Auto/Manual on a league.")
+        self.preview_lbl.setStyleSheet("font-weight:bold;")
+        rv.addWidget(self.preview_lbl)
 
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(["Slot", "XI", "Live player", "Pos", "No.", "Est. OVR", "FL 2027 Match"])
@@ -123,44 +238,34 @@ class DailyTab(QWidget):
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         rv.addWidget(self.table, 1)
 
-        bot = QHBoxLayout()
-        self.cb_stats = QCheckBox("Also overwrite abilities of matched FL 2027 players")
-        b_apply = QPushButton("Apply Highlighted Club")
+        act_row = QHBoxLayout()
+        act_row.addStretch(1)
+        b_apply = QPushButton("APPLY PREVIEWED CLUB TO FL 2027")
         b_apply.setMinimumHeight(42)
         b_apply.setStyleSheet(
-            "QPushButton{background:#2e7d32;color:white;font-weight:bold;border-radius:6px;padding:6px 14px}"
+            "QPushButton{background:#2e7d32;color:white;font-weight:bold;border-radius:6px;padding:6px 18px}"
             "QPushButton:hover{background:#388e3c}"
         )
         b_apply.clicked.connect(self.apply_update)
-
-        self.b_batch = QPushButton("BATCH UPDATE CHECKED (0)")
-        self.b_batch.setMinimumHeight(42)
-        self.b_batch.setStyleSheet(
-            "QPushButton{background:#1565c0;color:white;font-weight:bold;border-radius:6px;padding:6px 16px}"
-            "QPushButton:hover{background:#1976d2}"
-        )
-        self.b_batch.clicked.connect(self.batch_update_checked)
-
-        bot.addWidget(self.cb_stats)
-        bot.addStretch(1)
-        bot.addWidget(b_apply)
-        bot.addWidget(self.b_batch)
-        rv.addLayout(bot)
+        act_row.addWidget(b_apply)
+        rv.addLayout(act_row)
 
         self.log = QPlainTextEdit(readOnly=True)
-        self.log.setMaximumHeight(130)
+        self.log.setMaximumHeight(140)
         rv.addWidget(self.log)
 
         sp = QSplitter()
         sp.addWidget(left)
         sp.addWidget(right)
-        sp.setSizes([350, 860])
+        sp.setSizes([450, 780])
 
         root = QVBoxLayout(self)
+        root.addLayout(top_bar)
         root.addWidget(sp, 1)
 
     def on_session_loaded(self) -> None:
         self._checked_tids.clear()
+        self._saved_links = ds.load_links()
         self._build_league_groups()
         self._fill_league_combo()
         self._update_checked_ui()
@@ -173,7 +278,6 @@ class DailyTab(QWidget):
         db = sess.db
         assigned_tids: set[int] = set()
 
-        # 1. Domestic leagues (base + FL Mod Studio injected leagues with cid >= 150 / cidwide)
         leagues = []
         for cid, comp in db.competitions.items():
             if not comp.is_league:
@@ -187,7 +291,6 @@ class DailyTab(QWidget):
             assigned_tids.update(tids)
         leagues.sort(key=lambda x: x[3])
 
-        # 2. National teams by confederation
         nationals = []
         for cid, comp in db.competitions.items():
             if not comp.is_national_group:
@@ -200,18 +303,17 @@ class DailyTab(QWidget):
             assigned_tids.update(tids)
         nationals.sort(key=lambda x: x[3])
 
-        # 3. Remaining clubs not in any league
         others = [tid for tid in db.teams if tid not in assigned_tids]
         others.sort(key=lambda tid: db.teams[tid].name.lower())
 
-        all_tids = sorted(db.teams.keys(), key=lambda tid: db.teams[tid].name.lower())
-        self._league_groups.append(("all", f"All Teams ({len(all_tids)})", all_tids))
         for k, lbl, tids, _ in leagues:
             self._league_groups.append((k, lbl, tids))
         for k, lbl, tids, _ in nationals:
             self._league_groups.append((k, lbl, tids))
         if others:
             self._league_groups.append(("other", f"Other Clubs / Unassigned ({len(others)})", others))
+        all_tids = sorted(db.teams.keys(), key=lambda tid: db.teams[tid].name.lower())
+        self._league_groups.append(("all", f"All Teams ({len(all_tids)})", all_tids))
 
     def _fill_league_combo(self) -> None:
         q = self.league_filter.text().strip().lower()
@@ -220,14 +322,11 @@ class DailyTab(QWidget):
         self.league_cb.clear()
         restore_idx = 0
         for key, lbl, _tids in self._league_groups:
-            if q and key != "all" and q not in lbl.lower():
+            if q and q not in lbl.lower():
                 continue
             self.league_cb.addItem(lbl, key)
             if key == cur_key:
                 restore_idx = self.league_cb.count() - 1
-        # Default to first real league if available and not filtering
-        if cur_key is None and not q and self.league_cb.count() > 1:
-            restore_idx = 1
         if self.league_cb.count() > 0:
             self.league_cb.setCurrentIndex(restore_idx)
         self.league_cb.blockSignals(False)
@@ -242,26 +341,51 @@ class DailyTab(QWidget):
 
     def fill_teams(self) -> None:
         self._populating = True
-        self.team_list.clear()
+        self.team_table.setRowCount(0)
+        self._visible_tids = []
         sess = self.win.session
         if sess:
             q = self.filter_edit.text().strip().lower()
             tids = self._current_league_tids()
+            filtered = []
             for tid in tids:
                 t = sess.db.teams.get(tid)
                 if t is None:
                     continue
                 if q and q not in t.name.lower() and q not in str(tid):
                     continue
-                it = QListWidgetItem(f"{t.name} ({tid})")
-                it.setData(Qt.UserRole, tid)
-                it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-                it.setCheckState(Qt.Checked if tid in self._checked_tids else Qt.Unchecked)
-                self.team_list.addItem(it)
+                filtered.append((tid, t.name))
+                if len(filtered) >= 250:
+                    break
+            self._visible_tids = [tid for tid, _ in filtered]
+            self.team_table.setRowCount(len(filtered))
+            for r, (tid, tname) in enumerate(filtered):
+                chk = QTableWidgetItem()
+                chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                chk.setCheckState(Qt.Checked if tid in self._checked_tids else Qt.Unchecked)
+                chk.setData(Qt.UserRole, tid)
+                self.team_table.setItem(r, 0, chk)
+
+                has_link = f"fl:{tid}" in self._saved_links
+                lbl = f"{tname} ({tid})" + (" ★" if has_link else "")
+                name_it = QTableWidgetItem(lbl)
+                name_it.setData(Qt.UserRole, tid)
+                self.team_table.setItem(r, 1, name_it)
+
+                b_auto = QPushButton("Auto")
+                b_auto.setStyleSheet("padding:2px 6px;")
+                b_auto.clicked.connect(lambda _=False, t_id=tid: self.auto_load_club(t_id))
+                self.team_table.setCellWidget(r, 2, b_auto)
+
+                b_man = QPushButton("Manual")
+                b_man.setStyleSheet("padding:2px 6px;")
+                b_man.clicked.connect(lambda _=False, t_id=tid: self.manual_load_club(t_id))
+                self.team_table.setCellWidget(r, 3, b_man)
+                self.team_table.setRowHeight(r, 28)
         self._populating = False
 
-    def _on_item_checked(self, item: QListWidgetItem) -> None:
-        if self._populating:
+    def _on_table_check_changed(self, item: QTableWidgetItem) -> None:
+        if self._populating or item.column() != 0:
             return
         tid = item.data(Qt.UserRole)
         if tid is None:
@@ -273,64 +397,73 @@ class DailyTab(QWidget):
         self._update_checked_ui()
 
     def _update_checked_ui(self) -> None:
-        n = len(self._checked_tids)
-        self.checked_lbl.setText(f"Checked: {n} club(s)")
-        self.b_batch.setText(f"BATCH UPDATE CHECKED ({n})")
+        self.b_batch.setText(f"BATCH UPDATE CHECKED ({len(self._checked_tids)})")
 
     def select_visible_league(self) -> None:
         self._populating = True
-        for i in range(self.team_list.count()):
-            it = self.team_list.item(i)
-            it.setCheckState(Qt.Checked)
-            self._checked_tids.add(int(it.data(Qt.UserRole)))
-        self._populating = False
-        self._update_checked_ui()
-
-    def unselect_visible_league(self) -> None:
-        self._populating = True
-        for i in range(self.team_list.count()):
-            it = self.team_list.item(i)
-            it.setCheckState(Qt.Unchecked)
-            self._checked_tids.discard(int(it.data(Qt.UserRole)))
+        for r in range(self.team_table.rowCount()):
+            it = self.team_table.item(r, 0)
+            if it is not None:
+                it.setCheckState(Qt.Checked)
+                self._checked_tids.add(int(it.data(Qt.UserRole)))
         self._populating = False
         self._update_checked_ui()
 
     def clear_all_checked(self) -> None:
         self._checked_tids.clear()
-        self.unselect_visible_league()
+        self._populating = True
+        for r in range(self.team_table.rowCount()):
+            it = self.team_table.item(r, 0)
+            if it is not None:
+                it.setCheckState(Qt.Unchecked)
+        self._populating = False
+        self._update_checked_ui()
 
-    def _fetch_one_live(self, team_name: str, mode: int, override: str = "") -> ds.LiveSquad | None:
+    def _fetch_from_link_or_auto(self, tid: int, team_name: str, mode: int, manual_link: str = "") -> ds.LiveSquad | None:
+        link = manual_link.strip()
+        if not link:
+            saved = self._saved_links.get(f"fl:{tid}", {})
+            link = str(saved.get("url") or saved.get("fotmob_id") or "").strip()
+
+        if link:
+            # Auto-detect Transfermarkt vs FotMob from the pasted link
+            tm = ds.parse_tm_url(link)
+            if tm:
+                return ds.fetch_transfermarkt_team(tm[0], tm[1], use_cache=True)
+            fid = ds.parse_fotmob_id(link)
+            if fid:
+                return ds.fetch_fotmob_team(fid, use_cache=True)
+
         if mode == 0:
-            fid = ds.parse_fotmob_id(override) if override else None
-            if not fid:
-                hits = ds.search_fotmob_team(team_name)
-                if not hits:
-                    return None
-                fid = hits[0][0]
-            return ds.fetch_fotmob_team(fid, use_cache=True)
-        parsed_tm = ds.parse_tm_url(override) if override else None
-        if parsed_tm:
-            slug, vid = parsed_tm
-        else:
-            hits = ds.search_transfermarkt_team(team_name)
+            hits = ds.search_fotmob_team(team_name)
             if not hits:
                 return None
-            slug, vid = hits[0][0], hits[0][1]
-        return ds.fetch_transfermarkt_team(slug, vid, use_cache=True)
+            return ds.fetch_fotmob_team(hits[0][0], use_cache=True)
+        hits = ds.search_transfermarkt_team(team_name)
+        if not hits:
+            return None
+        return ds.fetch_transfermarkt_team(hits[0][0], hits[0][1], use_cache=True)
 
-    def fetch_squad(self) -> None:
-        sess = self.win.session
-        it = self.team_list.currentItem()
-        if not sess or not it:
-            QMessageBox.information(self, "Daily Updater", "Highlight a Football Life 2027 club first.")
+    def _save_manual_link(self, tid: int, team_name: str, link: str) -> None:
+        fid = ds.parse_fotmob_id(link)
+        if fid:
+            ds.save_link(f"fl:{tid}", fid, team_name)
+        else:
+            # Store Transfermarkt URL inside links dict
+            links = ds.load_links()
+            links[f"fl:{tid}"] = {"url": link, "label": team_name}
+            self._saved_links = links
             return
-        tid = int(it.data(Qt.UserRole))
+        self._saved_links = ds.load_links()
+
+    def auto_load_club(self, tid: int) -> None:
+        sess = self.win.session
+        if not sess or tid not in sess.db.teams:
+            return
         team = sess.db.teams[tid]
         mode = self.src_cb.currentIndex()
-        override = self.override_url.text().strip()
-
         try:
-            self.win.set_status(f"Fetching live squad for {team.name}...")
+            self.win.set_status(f"Auto-loading {team.name}...")
             QApplication.processEvents()
             if mode == 2:
                 dlg = AIImportDialog(self, [team.name])
@@ -342,25 +475,51 @@ class DailyTab(QWidget):
                     return
                 self.live_squad = next(iter(parsed.values()))
             else:
-                self.live_squad = self._fetch_one_live(team.name, mode, override)
+                self.live_squad = self._fetch_from_link_or_auto(tid, team.name, mode)
                 if self.live_squad is None:
-                    QMessageBox.warning(self, "Not found", f"No live match found for '{team.name}'.")
+                    QMessageBox.warning(
+                        self,
+                        "Auto Load",
+                        f"Could not auto-match '{team.name}'. Click 'Manual' next to it to paste its FotMob or Transfermarkt URL.",
+                    )
                     return
-
-            self.plan = du.build_daily_plan(sess, tid, self.live_squad)
-            self._populate_plan()
-            self.log.setPlainText(
-                f"Fetched {len(self.plan.rows)} players for {team.name} from {self.plan.source_name} "
-                f"(Formation: {self.plan.formation})."
-            )
-            self.win.set_status(f"Dry-run ready for {team.name} ({len(self.plan.rows)} players).")
+            self._show_club_plan(tid, team.name, self.live_squad)
         except Exception as exc:
-            QMessageBox.critical(self, "Fetch error", str(exc))
+            QMessageBox.critical(self, "Auto Load Error", str(exc))
 
-    def _populate_plan(self) -> None:
-        self.table.setRowCount(0)
-        if not self.plan:
+    def manual_load_club(self, tid: int) -> None:
+        sess = self.win.session
+        if not sess or tid not in sess.db.teams:
             return
+        team = sess.db.teams[tid]
+        prev = self._saved_links.get(f"fl:{tid}", {})
+        prev_txt = str(prev.get("url") or prev.get("fotmob_id") or "")
+        dlg = ManualLinkDialog(self, team.name, prev_txt)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        link = dlg.link_text()
+        if not link:
+            return
+        try:
+            if dlg.remember():
+                self._save_manual_link(tid, team.name, link)
+            self.win.set_status(f"Loading {team.name} from manual link...")
+            QApplication.processEvents()
+            sq = self._fetch_from_link_or_auto(tid, team.name, self.src_cb.currentIndex(), manual_link=link)
+            if sq is None:
+                QMessageBox.warning(self, "Manual Link", "Could not parse a valid FotMob or Transfermarkt link.")
+                return
+            self.live_squad = sq
+            self._show_club_plan(tid, team.name, sq)
+            self.fill_teams()
+        except Exception as exc:
+            QMessageBox.critical(self, "Manual Link Error", str(exc))
+
+    def _show_club_plan(self, tid: int, team_name: str, sq: ds.LiveSquad) -> None:
+        self.plan = du.build_daily_plan(self.win.session, tid, sq)
+        self.preview_lbl.setText(
+            f"Preview: {team_name} ({tid}) — {len(self.plan.rows)} players from {self.plan.source_name} ({self.plan.formation})"
+        )
         self.table.setRowCount(len(self.plan.rows))
         for r, row in enumerate(self.plan.rows):
             vals = [
@@ -375,10 +534,53 @@ class DailyTab(QWidget):
             for c, val in enumerate(vals):
                 self.table.setItem(r, c, QTableWidgetItem(val))
         self.table.resizeColumnsToContents()
+        self.log.setPlainText(
+            f"Loaded {len(self.plan.rows)} players for {team_name} ({self.plan.source_name}, {self.plan.formation})."
+        )
+        self.win.set_status(f"Dry-run ready for {team_name}.")
+
+    def auto_load_league(self) -> None:
+        """Auto-fetch & update all clubs in the currently selected league."""
+        sess = self.win.session
+        if not sess:
+            return
+        tids = [tid for tid in self._current_league_tids() if tid in sess.db.teams]
+        if not tids:
+            return
+        lg_lbl = self.league_cb.currentText()
+        ans = QMessageBox.question(
+            self,
+            "Auto Load Whole League",
+            f"Auto-fetch and update all {len(tids)} clubs in '{lg_lbl}'?",
+        )
+        if ans != QMessageBox.Yes:
+            return
+        self._run_batch(tids)
+
+    def manual_load_league(self) -> None:
+        """Open Manual League Links dialog to paste links for clubs in the selected league."""
+        sess = self.win.session
+        if not sess:
+            return
+        tids = [tid for tid in self._current_league_tids() if tid in sess.db.teams]
+        if not tids:
+            return
+        clubs = [(tid, sess.db.teams[tid].name) for tid in tids]
+        dlg = ManualLeagueLinksDialog(self, self.league_cb.currentText(), clubs, self._saved_links)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        lmap = dlg.links_map()
+        if not lmap:
+            return
+        if dlg.cb_save.isChecked():
+            for tid, link in lmap.items():
+                self._save_manual_link(tid, sess.db.teams[tid].name, link)
+        self._run_batch(list(lmap.keys()), manual_links=lmap)
+        self.fill_teams()
 
     def apply_update(self) -> None:
         if not self.win.session or not self.plan:
-            QMessageBox.information(self, "Daily Updater", "Preview a club first, or use BATCH UPDATE CHECKED.")
+            QMessageBox.information(self, "Daily Updater", "Click Auto or Manual on a club first.")
             return
         try:
             lines = du.apply_daily_plan(
@@ -390,7 +592,7 @@ class DailyTab(QWidget):
             self.log.setPlainText("\n".join(lines))
             self.win.set_status(f"Daily update saved for {self.plan.team_name}.")
         except Exception as exc:
-            QMessageBox.critical(self, "Apply error", str(exc))
+            QMessageBox.critical(self, "Apply Error", str(exc))
 
     def batch_update_checked(self) -> None:
         sess = self.win.session
@@ -398,16 +600,17 @@ class DailyTab(QWidget):
             return
         tids = [tid for tid in self._checked_tids if tid in sess.db.teams]
         if not tids:
-            QMessageBox.information(
-                self,
-                "Batch Daily Updater",
-                "Check 1 or more clubs (or click 'Select League') before running a batch update.",
-            )
+            QMessageBox.information(self, "Batch Update", "Check 1 or more clubs first, or click Auto next to the league.")
             return
+        self._run_batch(tids)
 
+    def _run_batch(self, tids: list[int], manual_links: dict[int, str] | None = None) -> None:
+        sess = self.win.session
+        if not sess or not tids:
+            return
         mode = self.src_cb.currentIndex()
         ai_map: dict[str, ds.LiveSquad] = {}
-        if mode == 2:
+        if mode == 2 and not manual_links:
             names = [sess.db.teams[tid].name for tid in tids]
             dlg = AIImportDialog(self, names)
             if dlg.exec() != QDialog.Accepted:
@@ -421,15 +624,16 @@ class DailyTab(QWidget):
 
         for idx, tid in enumerate(tids, start=1):
             tname = sess.db.teams[tid].name
-            self.win.set_status(f"Batch Daily Updater ({idx}/{len(tids)}): {tname}...")
+            self.win.set_status(f"Daily Updater ({idx}/{len(tids)}): {tname}...")
             QApplication.processEvents()
             try:
-                if mode == 2:
+                mlink = (manual_links or {}).get(tid, "")
+                if mode == 2 and not mlink:
                     sq = ai_map.get(du._norm(tname))
                 else:
-                    sq = self._fetch_one_live(tname, mode)
+                    sq = self._fetch_from_link_or_auto(tid, tname, mode, manual_link=mlink)
                 if sq is None or not sq.players:
-                    logs.append(f"[SKIP] {tname} ({tid}): no live squad found.")
+                    logs.append(f"[SKIP] {tname} ({tid}): no live squad found (use Manual link).")
                     continue
                 plan = du.build_daily_plan(sess, tid, sq, claimed_pids=claimed)
                 for row in plan.rows:
@@ -448,8 +652,8 @@ class DailyTab(QWidget):
 
         if ok_count > 0:
             saved = sess.save()
-            logs.append(f"Batch finished: {ok_count}/{len(tids)} club(s) updated. Saved {len(saved)} file(s).")
+            logs.append(f"Done: {ok_count}/{len(tids)} club(s) updated. Saved {len(saved)} file(s).")
         else:
-            logs.append("Batch finished: no clubs were updated.")
+            logs.append("Done: no clubs were updated.")
         self.log.setPlainText("\n".join(logs))
-        self.win.set_status(f"Batch Daily Updater done ({ok_count}/{len(tids)} clubs updated).")
+        self.win.set_status(f"Daily Updater finished ({ok_count}/{len(tids)} clubs updated).")

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.4
+- **Daily Updater**: redesigned UI with dual **Auto / Manual** loaders — `[Auto] [Manual]` right next to the **League** selector (whole-league auto-update or manual links table) and `[Auto] [Manual]` right next to **each club row**, with persistent manual FotMob/Transfermarkt link saving (`★`).
+- **Faces**: automatically unchecks "Only players with real face" on clean FL 2027 installs without the optional SmokePatch facepack so all players remain browsable.
+
 ## 0.0.3
 - **Kits**: fixed `KitEntry.slot` property so both base CPK kits (`dt34_g4.cpk`) and Sider Kitserver / FL Mod Studio kits (`content\kits\map.txt`) load and auto-preview when switching team or slot.
 - **Faces**: fixed Fox Engine `face_bsm_alp.ftex` preview rendering (the alpha channel is a hair/beard mask with `alpha=0` on skin; now rendered as opaque RGB by default, with an optional "Apply alpha channel" toggle).
