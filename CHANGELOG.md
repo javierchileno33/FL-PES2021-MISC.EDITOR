@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.13
+- **Kits of new clubs fixed in game (`UniformParameter.bin`)**: Sider's `kits.lua` logged *"we have kitserver kits for: <tid>, but the team is unlicensed. Disabling kits."* because new clubs had no entry in `UniformParameter.bin`. OTPE now registers every club it gives kits to in `livecpk\FLOTPE\...\uniform\team\UniformParameter.bin` (+ `UniColor.bin`, so all its kits are offered in the kit menus).
+- **Correct engine kit names**: kit definitions are named after `num = tid & 0x23FFF` + a range tag, not the raw id: club `71582` is looked up as `6046/6046_ACL_1st_realUni.bin`. The old `71582/71582_DEF_*` files (never read by the game) are removed when a club is re-registered.
+- **Kits tab**: new **FIX KITS OF NEW CLUBS** button registers every club with Kitserver kits that is still missing from `UniformParameter.bin` (fixes clubs stolen with older versions without stealing again). Installing a kit from the Kits tab also registers the club.
+- Kit definitions take their shirt/second colours from the kit texture (menus and scoreboards).
+- `map.txt`: a new line is no longer glued to a last line without a newline (`# end of map71582, ...`).
+
 ## 0.0.12
 - **Sider `sider.ini` top priority fix**: `ensure_sider_livecpk_root()` now moves `cpk.root = ".\livecpk\FLOTPE"` to the **#1 top slot** on Save (above `PES21EditorAIo` or any other `livecpk` folder) so stolen leagues, clubs, squads, and crests are never shadowed by older `pesdb` files.
 

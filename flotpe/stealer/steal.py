@@ -9,7 +9,7 @@ import zipfile
 
 from PIL import Image
 
-from ..core import backup, ftex
+from ..core import backup, ftex, kitreg
 from ..core.gamefiles import COMP_LOGO_DIR, COMP_LOGO_PATTERNS, CREST_PATTERNS, GameFiles
 from ..core.kits import KitsManager, _MAP_PLAIN_RE, _MAP_QUOTED_RE
 from ..core.pesdb import (
@@ -565,79 +565,12 @@ def _write_realuni_livecpk(
     slot_tex_files: dict[str, dict[str, bytes]],
     template_tid: int = 101,
 ) -> list[str]:
-    """Write native Fox Engine realUni.bin + Asset/.../*.ftex in livecpk\\FLOTPE so kits work in Edit Mode too."""
-    written: list[str] = []
-    slot_to_kind = {"p1": "1st", "p2": "2nd", "p3": "3rd", "p4": "4th", "g1": "GK1st", "g2": "GK2nd"}
-    uni_dir = os.path.join(
-        session.output_livecpk_dir, "common", "character0", "model", "character", "uniform", "team", str(dst_tid)
-    )
-    tex_dir = os.path.join(
-        session.output_livecpk_dir, "Asset", "model", "character", "uniform", "texture", "#windx11"
-    )
-    os.makedirs(uni_dir, exist_ok=True)
-    os.makedirs(tex_dir, exist_ok=True)
+    """Write realUni.bin + FTEX in livecpk\\FLOTPE and register the club in UniformParameter.bin.
 
-    # Read a 120-byte licensed template realUni.bin (e.g. Arsenal 101)
-    tmpl_p1 = session.game_files.read(
-        f"common/character0/model/character/uniform/team/{template_tid}/{template_tid}_DEF_1st_realUni.bin"
-    )
-    tmpl_g1 = session.game_files.read(
-        f"common/character0/model/character/uniform/team/{template_tid}/{template_tid}_DEF_GK1st_realUni.bin"
-    ) or tmpl_p1
-
-    for slot, files in slot_tex_files.items():
-        kind = slot_to_kind.get(slot.lower())
-        if not kind:
-            continue
-        # Find main kit texture + optional _back/_chest/_leg/_name
-        main_blob = back_blob = chest_blob = leg_blob = name_blob = None
-        for fn, blob in files.items():
-            fl = fn.lower()
-            if not fl.endswith(".ftex"):
-                continue
-            if "_back" in fl:
-                back_blob = blob
-            elif "_chest" in fl:
-                chest_blob = blob
-            elif "_leg" in fl:
-                leg_blob = blob
-            elif "_name" in fl:
-                name_blob = blob
-            elif not any(x in fl for x in ("_srm", "_nrm", "_mask")):
-                main_blob = blob
-        if not main_blob:
-            continue
-
-        # Texture stem max 15 ASCII chars (16 B field with NUL)
-        stem = f"u{dst_tid:05d}{slot.lower()}"[:10]
-        def _put_tex(suf: str, blob: bytes | None) -> str:
-            if not blob:
-                return ""
-            tname = f"{stem}{suf}"[:15]
-            dst_t = os.path.join(tex_dir, f"{tname}.ftex")
-            with open(dst_t, "wb") as fh:
-                fh.write(blob)
-            written.append(dst_t)
-            return tname
-
-        t_main = _put_tex("", main_blob)
-        t_back = _put_tex("_b", back_blob)
-        t_chest = _put_tex("_c", chest_blob)
-        t_leg = _put_tex("_l", leg_blob)
-        t_name = _put_tex("_n", name_blob)
-
-        tmpl = tmpl_g1 if kind.startswith("GK") else tmpl_p1
-        if tmpl and len(tmpl) >= 120:
-            buf = bytearray(tmpl[:120])
-            for off, txt in ((40, t_main), (56, t_back), (72, t_chest), (88, t_leg), (104, t_name)):
-                if txt:
-                    enc = txt.encode("ascii")[:15]
-                    buf[off : off + 16] = enc + b"\x00" * (16 - len(enc))
-            dst_u = os.path.join(uni_dir, f"{dst_tid}_DEF_{kind}_realUni.bin")
-            with open(dst_u, "wb") as fh:
-                fh.write(buf)
-            written.append(dst_u)
-    return written
+    Without the UniformParameter.bin entry Sider's kits.lua treats the club as unlicensed and
+    disables its Kitserver kits (see flotpe/core/kitreg.py).
+    """
+    return kitreg.write_club_kits(session, dst_tid, slot_tex_files, template_tid)
 
 
 def install_league_logo_livecpk(session: FLSession, dst_cid: int, logo_img: Image.Image) -> list[str]:
@@ -717,6 +650,8 @@ def install_raw_kits_sider(
                 lines = fh.readlines()
         else:
             lines = []
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
         new_lines = []
         for line in lines:
             s = line.strip()

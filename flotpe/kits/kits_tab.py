@@ -23,8 +23,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core import ftex, kit_preview
-from ..core.session import APP_DATA_DIR
+from ..core import ftex, kit_preview, kitreg
+from ..core.session import APP_DATA_DIR, LIVECPK_ROOT_NAME, ensure_sider_livecpk_root
 from . import blender_studio, kit21, kit3d, kitmaker, kitphoto
 
 
@@ -197,6 +197,13 @@ class KitsTab(QWidget):
         )
         b_install.clicked.connect(self.install_in_sider)
         rv.addWidget(b_install)
+        b_fix = QPushButton("FIX KITS OF NEW CLUBS (UniformParameter.bin)")
+        b_fix.setToolTip(
+            "Registers every club with Kitserver kits but no entry in UniformParameter.bin.\n"
+            "Without it Sider's kits.lua says 'the team is unlicensed. Disabling kits.'"
+        )
+        b_fix.clicked.connect(self.fix_new_club_kits)
+        rv.addWidget(b_fix)
         rv.addStretch(1)
 
         sp = QSplitter()
@@ -406,7 +413,35 @@ class KitsTab(QWidget):
                 self._collect_cfg(),
             )
             sess.kits.refresh_sider_map()
+            # Register the club in UniformParameter.bin, or kits.lua disables its kits in game.
+            kitreg.write_club_kits(sess, int(tid), kitreg.read_sider_slots(sess.kits.sider_map.get(int(tid), "")))
+            ensure_sider_livecpk_root(sess.sider_dir, LIVECPK_ROOT_NAME)
             self.win.set_status(f"Installed kit to {out}")
-            QMessageBox.information(self, "Kit Installed", f"Saved FTEX + config.txt to:\n{out}")
+            QMessageBox.information(
+                self, "Kit Installed",
+                f"Saved FTEX + config.txt to:\n{out}\n\nClub registered in UniformParameter.bin.",
+            )
         except Exception as exc:
             QMessageBox.critical(self, "Install error", str(exc))
+
+    def fix_new_club_kits(self) -> None:
+        sess = self.win.session
+        if not sess:
+            QMessageBox.information(self, "Fix kits", "Open FL 2027 first.")
+            return
+        try:
+            fixed = kitreg.repair_all(sess)
+            if sess.sider_dir:
+                ensure_sider_livecpk_root(sess.sider_dir, LIVECPK_ROOT_NAME)
+        except Exception as exc:
+            QMessageBox.critical(self, "Fix kits", str(exc))
+            return
+        if fixed:
+            names = ", ".join(
+                f"{t} {sess.db.teams[t].name}" if t in sess.db.teams else str(t) for t in fixed
+            )
+            msg = f"Registered {len(fixed)} clubs in UniformParameter.bin:\n{names}"
+        else:
+            msg = "Every club with Kitserver kits is already registered in UniformParameter.bin."
+        self.win.set_status(msg.splitlines()[0])
+        QMessageBox.information(self, "Fix kits", msg)

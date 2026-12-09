@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from . import backup, ftex
+from . import backup, ftex, uniparam
 from .gamefiles import GameFiles
 
 TEAM_UNI_DIR = "common/character0/model/character/uniform/team/"
@@ -136,14 +136,22 @@ class KitsManager:
                     )
 
         # 2. Game base (livecpk + CPK realUni.bin)
-        prefix = f"{TEAM_UNI_DIR}{team_id}/"
-        uni_files = self.game_files.names(prefix)
+        # The engine names kit definitions after kit_key(team_id), not the raw id
+        # (e.g. 71582 -> 6046/6046_ACL_1st_realUni.bin).
+        num, stem = uniparam.kit_key(team_id)
+        prefixes = [f"{TEAM_UNI_DIR}{num}/"]
+        if num != team_id:
+            prefixes.append(f"{TEAM_UNI_DIR}{team_id}/")  # legacy OTPE <= 0.0.12 layout
+        uni_files = set()
+        for pre in prefixes:
+            uni_files |= self.game_files.names(pre)
         seen_tex = set()
         for kind_code, kind_label in KIT_KINDS:
             candidates = (
-                f"{prefix}{team_id}_DEF_{kind_code}_realUni.bin",
-                f"{prefix}{team_id}_DEF_{kind_code}.bin",
-                f"{prefix}{team_id}_ACL_{kind_code}_realUni.bin",
+                f"{prefixes[0]}{stem}{kind_code}_realUni.bin",
+                f"{prefixes[0]}{stem}{kind_code}.bin",
+                f"{prefixes[-1]}{team_id}_DEF_{kind_code}_realUni.bin",
+                f"{prefixes[-1]}{team_id}_ACL_{kind_code}_realUni.bin",
             )
             for cand in candidates:
                 if cand not in uni_files:
