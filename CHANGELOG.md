@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.0.9
+- **Daily Updater — Tactical Pitch**: added a live 2D tactical pitch (`TacticalPitchWidget`) right next to the dry-run squad table showing the previewed Starting XI (formation, shirt numbers, surnames, positions, estimated OVR, average XI OVR, and color-coded status: GK / Matched / Reuse Free Agent / New).
+
 ## 0.0.8
 - **FTEX BC7 (`fmt=11`) fix**: `ftex.to_image()` now reads the exact Fox Engine pixel format field (`+8`) and decodes **BC7 (`fmt=11`)** via a DX10 DDS header (`DXGI_FORMAT_BC7_UNORM = 98`), fixing rainbow/confetti corruption on BC7 kits (e.g. GigaPack / Primera B de Chile).
 - **Stealer lossless kit copy**: stealing kits from GigaPack / World Pack `.zip` now copies original `.ftex` files + `_back`/`_leg`/`_name` fonts + `config.txt` byte-for-byte (preserving BC7/DXT5 and all 12 mipmaps without re-encoding).

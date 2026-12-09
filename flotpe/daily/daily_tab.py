@@ -1,6 +1,7 @@
 """Daily Updater tab (Qt) for FL: OTPE — League & per-club Auto/Manual loaders + batch updates."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -24,6 +25,213 @@ from PySide6.QtWidgets import (
 from ..core.pesdb import POS_NAMES
 from . import daily_sources as ds
 from . import daily_updater as du
+
+
+class TacticalPitchWidget(QWidget):
+    """2D football tactical pitch showing the previewed Starting XI (formation, numbers, surnames, OVR)."""
+
+    # Normalized (x_default, y_depth) in [0..1], where y=0.90 is GK (bottom) and y=0.12 is CF (top)
+    _POS_COORDS = {
+        0:  (0.50, 0.89),  # GK
+        1:  (0.50, 0.74),  # CB
+        2:  (0.15, 0.70),  # LB
+        3:  (0.85, 0.70),  # RB
+        4:  (0.50, 0.59),  # DMF
+        5:  (0.50, 0.48),  # CMF
+        6:  (0.15, 0.46),  # LMF
+        7:  (0.85, 0.46),  # RMF
+        8:  (0.50, 0.35),  # AMF
+        9:  (0.18, 0.24),  # LWF
+        10: (0.82, 0.24),  # RWF
+        11: (0.50, 0.23),  # SS
+        12: (0.50, 0.14),  # CF
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(310, 390)
+        self._plan: du.DailyPlan | None = None
+
+    def set_plan(self, plan: du.DailyPlan | None) -> None:
+        self._plan = plan
+        self.update()
+
+    @staticmethod
+    def _short_name(full: str) -> str:
+        parts = (full or "").strip().split()
+        if not parts:
+            return "?"
+        if len(parts) == 1:
+            return parts[0][:12]
+        # Keep surname (or last two if short particle like "De", "Da", "Van")
+        if len(parts) >= 3 and len(parts[-2]) <= 3:
+            return f"{parts[-2]} {parts[-1]}"[:14]
+        return parts[-1][:12]
+
+    def _layout_starters(self, starters: list[du.DailyRow]) -> list[tuple[du.DailyRow, float, float]]:
+        # Group starters sharing the same pos_idx so multiple CBs / CMFs / CFs spread cleanly across width
+        groups: dict[int, list[du.DailyRow]] = {}
+        for row in starters[:11]:
+            groups.setdefault(row.pos_idx, []).append(row)
+
+        placed: list[tuple[du.DailyRow, float, float]] = []
+        for pos_idx, rows in groups.items():
+            bx, by = self._POS_COORDS.get(pos_idx, (0.50, 0.48))
+            k = len(rows)
+            if k == 1:
+                placed.append((rows[0], bx, by))
+            elif k == 2:
+                spread = 0.18 if pos_idx in (1, 4, 5, 8, 12) else 0.12
+                xs = [max(0.12, bx - spread), min(0.88, bx + spread)]
+                for r, x in zip(rows, xs):
+                    placed.append((r, x, by))
+            elif k == 3:
+                xs = [0.24, 0.50, 0.76] if pos_idx in (1, 4, 5) else [0.26, 0.50, 0.74]
+                for r, x in zip(rows, xs):
+                    placed.append((r, x, by))
+            else:
+                for idx, r in enumerate(rows):
+                    frac = (idx + 1) / float(k + 1)
+                    placed.append((r, 0.12 + 0.76 * frac, by))
+        return placed
+
+    def paintEvent(self, _ev):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+
+        # Header strip
+        hdr_h = 28
+        p.fillRect(0, 0, w, hdr_h, QColor("#1e242c"))
+        p.setPen(QColor("#eceff4"))
+        hf = QFont()
+        hf.setBold(True)
+        hf.setPointSize(9)
+        p.setFont(hf)
+        if self._plan:
+            starters = [r for r in self._plan.rows if r.is_starter][:11] or self._plan.rows[:11]
+            avg_ovr = int(round(sum(r.est_ovr for r in starters) / max(1, len(starters))))
+            title = f"{self._plan.team_name}  |  {self._plan.formation}  |  XI OVR: {avg_ovr}"
+        else:
+            starters = []
+            title = "Tactical Pitch Preview (Starting XI)"
+        p.drawText(QRectF(8, 0, w - 16, hdr_h), Qt.AlignVCenter | Qt.AlignLeft, title)
+
+        # Footer legend
+        foot_h = 22
+        p.fillRect(0, h - foot_h, w, foot_h, QColor("#1e242c"))
+        lf = QFont()
+        lf.setPointSize(8)
+        p.setFont(lf)
+        lx = 10
+        for col, lbl in (
+            ("#f5b041", "GK"),
+            ("#2980b9", "Matched"),
+            ("#e67e22", "Reuse Free Agent"),
+            ("#27ae60", "New"),
+        ):
+            p.setBrush(QBrush(QColor(col)))
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(lx, h - foot_h + 6, 10, 10)
+            p.setPen(QColor("#d8dee9"))
+            p.drawText(lx + 14, h - 6, lbl)
+            lx += 26 + len(lbl) * 6
+
+        # Pitch canvas
+        pad = 10
+        rx, ry = pad, hdr_h + pad
+        rw, rh = max(40, w - 2 * pad), max(60, h - hdr_h - foot_h - 2 * pad)
+        p.fillRect(0, hdr_h, w, h - hdr_h - foot_h, QColor("#1b4d2e"))
+
+        # Alternating mowed grass stripes
+        stripes = 10
+        sh = rh / float(stripes)
+        for i in range(stripes):
+            c = QColor("#256b3d") if i % 2 == 0 else QColor("#215f36")
+            p.fillRect(QRectF(rx, ry + i * sh, rw, sh + 1), c)
+
+        # Pitch lines
+        line_pen = QPen(QColor(255, 255, 255, 190), 1.6)
+        p.setPen(line_pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(QRectF(rx, ry, rw, rh))
+        # Halfway line + center circle
+        mid_y = ry + rh * 0.5
+        p.drawLine(QPointF(rx, mid_y), QPointF(rx + rw, mid_y))
+        cr = min(rw, rh) * 0.13
+        p.drawEllipse(QPointF(rx + rw * 0.5, mid_y), cr, cr)
+        # Top & bottom penalty areas + 6-yard boxes
+        pen_w, pen_h = rw * 0.56, rh * 0.16
+        six_w, six_h = rw * 0.28, rh * 0.06
+        p.drawRect(QRectF(rx + (rw - pen_w) * 0.5, ry, pen_w, pen_h))
+        p.drawRect(QRectF(rx + (rw - six_w) * 0.5, ry, six_w, six_h))
+        p.drawRect(QRectF(rx + (rw - pen_w) * 0.5, ry + rh - pen_h, pen_w, pen_h))
+        p.drawRect(QRectF(rx + (rw - six_w) * 0.5, ry + rh - six_h, six_w, six_h))
+
+        if not starters:
+            p.setPen(QColor(235, 245, 235, 200))
+            p.drawText(QRectF(rx, ry, rw, rh), Qt.AlignCenter, "Click Auto or Manual on any club\nto preview its Starting XI")
+            return
+
+        # Draw each of the 11 starters
+        num_font = QFont()
+        num_font.setBold(True)
+        num_font.setPointSize(9)
+        name_font = QFont()
+        name_font.setBold(True)
+        name_font.setPointSize(8)
+        sub_font = QFont()
+        sub_font.setPointSize(7)
+
+        for row, nx, ny in self._layout_starters(starters):
+            cx = rx + rw * nx
+            cy = ry + rh * ny
+            rad = 14.0
+
+            if row.pos_idx == 0:
+                fill = QColor("#f5b041")
+            elif row.status == "matched":
+                fill = QColor("#2980b9")
+            elif row.status == "reuse":
+                fill = QColor("#e67e22")
+            else:
+                fill = QColor("#27ae60")
+
+            # Shadow
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 90))
+            p.drawEllipse(QPointF(cx + 1.5, cy + 2.0), rad, rad)
+
+            # Jersey circle
+            p.setBrush(QBrush(fill))
+            p.setPen(QPen(QColor("#ffffff"), 1.8))
+            p.drawEllipse(QPointF(cx, cy), rad, rad)
+
+            # Shirt number
+            p.setFont(num_font)
+            p.setPen(QColor("#ffffff"))
+            p.drawText(QRectF(cx - rad, cy - rad, rad * 2, rad * 2), Qt.AlignCenter, str(row.shirt_num))
+
+            # Name pill below circle
+            sname = self._short_name(row.live.name)
+            pos_txt = POS_NAMES[row.pos_idx] if 0 <= row.pos_idx < len(POS_NAMES) else "CM"
+            pill_w = max(58.0, len(sname) * 6.2 + 10.0)
+            pill_rect = QRectF(cx - pill_w * 0.5, cy + rad + 2, pill_w, 24)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(15, 20, 26, 205))
+            p.drawRoundedRect(pill_rect, 4, 4)
+
+            p.setFont(name_font)
+            p.setPen(QColor("#ffffff"))
+            p.drawText(QRectF(pill_rect.x(), pill_rect.y() + 1, pill_rect.width(), 12), Qt.AlignCenter, sname)
+
+            p.setFont(sub_font)
+            p.setPen(QColor("#a3be8c"))
+            p.drawText(
+                QRectF(pill_rect.x(), pill_rect.y() + 12, pill_rect.width(), 11),
+                Qt.AlignCenter,
+                f"{pos_txt} · {row.est_ovr}",
+            )
 
 
 class ManualLinkDialog(QDialog):
@@ -223,7 +431,7 @@ class DailyTab(QWidget):
         self.b_batch.clicked.connect(self.batch_update_checked)
         lv.addWidget(self.b_batch)
 
-        # Right panel: Dry-run preview table + Apply + Log
+        # Right panel: Tactical Pitch + Dry-run squad table + Apply + Log
         right = QWidget()
         rv = QVBoxLayout(right)
         rv.setContentsMargins(0, 0, 0, 0)
@@ -232,11 +440,17 @@ class DailyTab(QWidget):
         self.preview_lbl.setStyleSheet("font-weight:bold;")
         rv.addWidget(self.preview_lbl)
 
+        self.pitch = TacticalPitchWidget()
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(["Slot", "XI", "Live player", "Pos", "No.", "Est. OVR", "FL 2027 Match"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        rv.addWidget(self.table, 1)
+
+        preview_sp = QSplitter(Qt.Horizontal)
+        preview_sp.addWidget(self.pitch)
+        preview_sp.addWidget(self.table)
+        preview_sp.setSizes([350, 480])
+        rv.addWidget(preview_sp, 1)
 
         act_row = QHBoxLayout()
         act_row.addStretch(1)
@@ -517,6 +731,7 @@ class DailyTab(QWidget):
 
     def _show_club_plan(self, tid: int, team_name: str, sq: ds.LiveSquad) -> None:
         self.plan = du.build_daily_plan(self.win.session, tid, sq)
+        self.pitch.set_plan(self.plan)
         self.preview_lbl.setText(
             f"Preview: {team_name} ({tid}) — {len(self.plan.rows)} players from {self.plan.source_name} ({self.plan.formation})"
         )

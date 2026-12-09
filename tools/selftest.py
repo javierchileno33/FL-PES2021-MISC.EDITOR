@@ -175,6 +175,9 @@ def test_real_fl2027_readonly():
     )
     dplan = daily_updater.build_daily_plan(win.session, sample_tid, lsq)
     assert len(dplan.rows) == 2 and dplan.rows[0].is_starter
+    win.daily_tab.pitch.set_plan(dplan)
+    pm = win.daily_tab.pitch.grab()
+    assert not pm.isNull() and pm.width() > 0
     assert win.commentary_tab.p_list.count() > 0
 
     # Optional read-only check on GigaPack-1.0.zip if present in Downloads
