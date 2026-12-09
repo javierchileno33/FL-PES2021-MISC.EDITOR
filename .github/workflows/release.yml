@@ -1,0 +1,67 @@
+# Builds FL.OTPE.<version>.exe on Windows and publishes it as a GitHub release.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Version
+        id: v
+        shell: bash
+        run: echo "ver=$(python -c 'import flotpe; print(flotpe.__version__)')" >> "$GITHUB_OUTPUT"
+
+      - name: Already released?
+        id: chk
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.v.outputs.ver }}" > /dev/null 2>&1; then
+            echo "exists=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install
+        if: steps.chk.outputs.exists == '0'
+        run: pip install -r requirements.txt "pyinstaller>=6.0,<7"
+
+      - name: Self-test (no game files needed)
+        if: steps.chk.outputs.exists == '0'
+        run: python tools/selftest.py
+
+      - name: Build exe
+        if: steps.chk.outputs.exists == '0'
+        run: >
+          python -m PyInstaller --noconfirm --onefile --windowed
+          --icon flotpe/icon.ico
+          --add-data "flotpe/icon.png;flotpe"
+          --add-data "flotpe/kits/blender_addon.py;flotpe/kits"
+          --add-data "flotpe/kits/kitmesh.py;flotpe/kits"
+          --name "FL.OTPE.${{ steps.v.outputs.ver }}"
+          run_flotpe.py
+
+      - name: Release
+        if: steps.chk.outputs.exists == '0'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python tools/notes.py "${{ steps.v.outputs.ver }}" > notes.md
+          python -c "import glob,hashlib; f=glob.glob('dist/*.exe')[0]; print('SHA-256: ' + hashlib.sha256(open(f,'rb').read()).hexdigest())" >> notes.md
+          gh release create "v${{ steps.v.outputs.ver }}" "dist/FL.OTPE.${{ steps.v.outputs.ver }}.exe" \
+            --title "FL: OTPE ${{ steps.v.outputs.ver }}" --notes-file notes.md
