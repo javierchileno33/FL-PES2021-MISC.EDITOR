@@ -158,10 +158,17 @@ def build_daily_plan(
             ordered_live.append((lp, True))
             seen_live.add(_norm(lp.name))
     rest = [lp for lp in members if _norm(lp.name) not in seen_live]
-    rest.sort(key=lambda x: (-x.starts, -x.bench_apps, -x.rating, x.shirt or 99))
+    rest.sort(key=lambda x: (-x.starts, -x.bench_apps, -x.rating, _POS_CODE_TO_IDX.get(x.position.upper(), 5)))
     for lp in rest:
         is_st = len(ordered_live) < 11
         ordered_live.append((lp, is_st))
+
+    # Order starters by position (GK -> DEF -> MID -> FWD), then substitutes also by position
+    starters_list = [item for item in ordered_live if item[1]]
+    subs_list = [item for item in ordered_live if not item[1]]
+    starters_list.sort(key=lambda item: (_POS_CODE_TO_IDX.get(item[0].position.upper(), 5), item[0].name.lower()))
+    subs_list.sort(key=lambda item: (_POS_CODE_TO_IDX.get(item[0].position.upper(), 5), -item[0].starts, -item[0].rating))
+    ordered_live = starters_list + subs_list
 
     used_pids: set[int] = set(claimed_pids or ())
     used_nums: set[int] = set()

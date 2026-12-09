@@ -30,26 +30,26 @@ from . import daily_updater as du
 class TacticalPitchWidget(QWidget):
     """2D football tactical pitch showing the previewed Starting XI (formation, numbers, surnames, OVR)."""
 
-    # Normalized (x_default, y_depth) in [0..1], where y=0.90 is GK (bottom) and y=0.12 is CF (top)
+    # Normalized (x_default, y_depth) in [0..1], well spaced from CF (top) to GK (bottom)
     _POS_COORDS = {
-        0:  (0.50, 0.89),  # GK
+        0:  (0.50, 0.90),  # GK
         1:  (0.50, 0.74),  # CB
-        2:  (0.15, 0.70),  # LB
-        3:  (0.85, 0.70),  # RB
-        4:  (0.50, 0.59),  # DMF
-        5:  (0.50, 0.48),  # CMF
-        6:  (0.15, 0.46),  # LMF
-        7:  (0.85, 0.46),  # RMF
-        8:  (0.50, 0.35),  # AMF
-        9:  (0.18, 0.24),  # LWF
-        10: (0.82, 0.24),  # RWF
-        11: (0.50, 0.23),  # SS
-        12: (0.50, 0.14),  # CF
+        2:  (0.13, 0.69),  # LB
+        3:  (0.87, 0.69),  # RB
+        4:  (0.50, 0.58),  # DMF
+        5:  (0.50, 0.46),  # CMF
+        6:  (0.13, 0.44),  # LMF
+        7:  (0.87, 0.44),  # RMF
+        8:  (0.50, 0.33),  # AMF
+        9:  (0.16, 0.21),  # LWF
+        10: (0.84, 0.21),  # RWF
+        11: (0.50, 0.22),  # SS
+        12: (0.50, 0.10),  # CF
     }
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(310, 390)
+        self.setMinimumSize(380, 490)
         self._plan: du.DailyPlan | None = None
 
     def set_plan(self, plan: du.DailyPlan | None) -> None:
@@ -74,26 +74,45 @@ class TacticalPitchWidget(QWidget):
         for row in starters[:11]:
             groups.setdefault(row.pos_idx, []).append(row)
 
-        placed: list[tuple[du.DailyRow, float, float]] = []
+        placed: list[list] = []
         for pos_idx, rows in groups.items():
-            bx, by = self._POS_COORDS.get(pos_idx, (0.50, 0.48))
+            bx, by = self._POS_COORDS.get(pos_idx, (0.50, 0.46))
             k = len(rows)
             if k == 1:
-                placed.append((rows[0], bx, by))
+                placed.append([rows[0], bx, by])
             elif k == 2:
-                spread = 0.18 if pos_idx in (1, 4, 5, 8, 12) else 0.12
-                xs = [max(0.12, bx - spread), min(0.88, bx + spread)]
+                spread = 0.21 if pos_idx in (1, 4, 5, 8, 12) else 0.15
+                xs = [max(0.13, bx - spread), min(0.87, bx + spread)]
                 for r, x in zip(rows, xs):
-                    placed.append((r, x, by))
+                    placed.append([r, x, by])
             elif k == 3:
-                xs = [0.24, 0.50, 0.76] if pos_idx in (1, 4, 5) else [0.26, 0.50, 0.74]
+                xs = [0.20, 0.50, 0.80]
                 for r, x in zip(rows, xs):
-                    placed.append((r, x, by))
+                    placed.append([r, x, by])
             else:
                 for idx, r in enumerate(rows):
-                    frac = (idx + 1) / float(k + 1)
-                    placed.append((r, 0.12 + 0.76 * frac, by))
-        return placed
+                    frac = idx / float(max(1, k - 1))
+                    placed.append([r, 0.13 + 0.74 * frac, by])
+
+        # Gentle collision-repulsion pass so player pills never overlap
+        min_dx, min_dy = 0.19, 0.115
+        for _ in range(12):
+            for i in range(len(placed)):
+                for j in range(i + 1, len(placed)):
+                    dx = placed[j][1] - placed[i][1]
+                    dy = placed[j][2] - placed[i][2]
+                    if abs(dx) < min_dx and abs(dy) < min_dy:
+                        if abs(dx) >= abs(dy):
+                            push = (min_dx - abs(dx)) * 0.52
+                            sgn = 1.0 if dx >= 0 else -1.0
+                            placed[i][1] = max(0.11, min(0.89, placed[i][1] - sgn * push))
+                            placed[j][1] = max(0.11, min(0.89, placed[j][1] + sgn * push))
+                        else:
+                            push = (min_dy - abs(dy)) * 0.52
+                            sgn = 1.0 if dy >= 0 else -1.0
+                            placed[i][2] = max(0.08, min(0.91, placed[i][2] - sgn * push))
+                            placed[j][2] = max(0.08, min(0.91, placed[j][2] + sgn * push))
+        return [(r, x, y) for r, x, y in placed]
 
     def paintEvent(self, _ev):
         p = QPainter(self)
@@ -186,7 +205,7 @@ class TacticalPitchWidget(QWidget):
         for row, nx, ny in self._layout_starters(starters):
             cx = rx + rw * nx
             cy = ry + rh * ny
-            rad = 14.0
+            rad = 12.5
 
             if row.pos_idx == 0:
                 fill = QColor("#f5b041")
@@ -449,7 +468,7 @@ class DailyTab(QWidget):
         preview_sp = QSplitter(Qt.Horizontal)
         preview_sp.addWidget(self.pitch)
         preview_sp.addWidget(self.table)
-        preview_sp.setSizes([350, 480])
+        preview_sp.setSizes([420, 440])
         rv.addWidget(preview_sp, 1)
 
         act_row = QHBoxLayout()

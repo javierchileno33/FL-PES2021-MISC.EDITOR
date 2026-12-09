@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.0.10
+- **Daily Updater**: sorted both the Starting XI and substitutes by tactical position (`GK -> DEF -> MID -> FWD`) instead of shirt number, and improved `TacticalPitchWidget` spacing with wider margins and a collision-repulsion pass so player badges never crowd or overlap.
+
 ## 0.0.9
 - **Daily Updater — Tactical Pitch**: added a live 2D tactical pitch (`TacticalPitchWidget`) right next to the dry-run squad table showing the previewed Starting XI (formation, shirt numbers, surnames, positions, estimated OVR, average XI OVR, and color-coded status: GK / Matched / Reuse Free Agent / New).
 
