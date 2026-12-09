@@ -2,6 +2,7 @@
 
 import os
 import re
+import unicodedata
 
 from PIL import Image
 
@@ -101,10 +102,12 @@ def install_kit_to_sider(
     cfg: dict[str, str],
 ) -> str:
     """Write 2048x2048 FTEX + config.txt into SiderAddons\\content\\kits\\FLOTPE\\<tid>_<team>\\<slot>\\ and update map.txt."""
-    safe = re.sub(r'[<>:"/\\|?*]+', "_", team_name or f"team_{team_id}").strip()
+    s_ascii = unicodedata.normalize("NFKD", team_name or f"team_{team_id}").encode("ascii", "ignore").decode("ascii")
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", s_ascii).strip("_") or f"team_{team_id}"
     rel_team = os.path.join("FLOTPE", f"{team_id}_{safe}")
     kits_root = os.path.join(sider_dir, "content", "kits")
-    slot_dir = os.path.join(kits_root, rel_team, slot)
+    team_dir = os.path.join(kits_root, rel_team)
+    slot_dir = os.path.join(team_dir, slot)
     os.makedirs(slot_dir, exist_ok=True)
 
     tex_stem = f"u{team_id}{slot}"
@@ -119,6 +122,17 @@ def install_kit_to_sider(
 
     cfg_path = os.path.join(slot_dir, "config.txt")
     write_config(cfg_path, cfg, tex_stem)
+
+    # Write order.ini / gk_order.ini required by Sider kits.lua
+    subs = [d for d in os.listdir(team_dir) if os.path.isdir(os.path.join(team_dir, d))]
+    p_slots = sorted([d for d in subs if d.lower().startswith("p")])
+    g_slots = sorted([d for d in subs if d.lower().startswith("g")])
+    if p_slots:
+        with open(os.path.join(team_dir, "order.ini"), "w", encoding="ascii") as fh:
+            fh.write("\n".join(p_slots) + "\n")
+    if g_slots:
+        with open(os.path.join(team_dir, "gk_order.ini"), "w", encoding="ascii") as fh:
+            fh.write("\n".join(g_slots) + "\n")
 
     # Update map.txt non-destructively
     map_path = os.path.join(kits_root, "map.txt")

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.11
+- **Kits in-game fix (Sider Kitserver + Edit Mode `realUni.bin`)**:
+  - Always writes mandatory `order.ini` and `gk_order.ini` for `SiderAddons\modules\common\kits.lua`.
+  - Normalizes kit folder names in `content\kits\FLOTPE\` and `map.txt` to pure ASCII (prevents Windows LuaJIT UTF-8/ANSI path failures on accented names like `Copiapó`, `Curicó`, `Unión Española`).
+  - Also writes native Fox Engine `livecpk\FLOTPE\common\character0\model\character\uniform\team\<tid>\<tid>_DEF_*_realUni.bin` + `Asset\...\uniform\texture\#windx11\*.ftex` so stolen kits display cleanly in **Edit Mode** too.
+- **Crests & League Logos**: writes all 3 mandatory crest sizes (`_r_ll.png` 512×512, `_r_l.png`, `_r.png`) and all 6 mandatory competition logo variants (`_l`, `_ll`, `_w_l`, `_w_ll`, `_b_l`, `_b_ll`).
+
 ## 0.0.10
 - **Daily Updater**: sorted both the Starting XI and substitutes by tactical position (`GK -> DEF -> MID -> FWD`) instead of shirt number, and improved `TacticalPitchWidget` spacing with wider margins and a collision-repulsion pass so player badges never crowd or overlap.
 

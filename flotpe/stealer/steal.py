@@ -539,16 +539,120 @@ def _apply_source_stats(prec: PlayerRecord, sp: SourcePlayer) -> None:
         prec.skills = [1 if x else 0 for x in sp.skills]
 
 
+def _ascii_safe(name: str, fallback: str = "team") -> str:
+    """Convert team name to pure ASCII safe folder name (Windows LuaJIT kits.lua uses ANSI, not UTF-8)."""
+    s = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode("ascii")
+    s = re.sub(r"[^A-Za-z0-9_-]+", "_", s).strip("_")
+    return s or fallback
+
+
+def _write_kit_orders(team_dir: str) -> None:
+    """Write order.ini and gk_order.ini required by Sider kits.lua (juce/zlac Kitserver)."""
+    subs = [d for d in os.listdir(team_dir) if os.path.isdir(os.path.join(team_dir, d))]
+    p_slots = sorted([d for d in subs if d.lower().startswith("p")])
+    g_slots = sorted([d for d in subs if d.lower().startswith("g")])
+    if p_slots:
+        with open(os.path.join(team_dir, "order.ini"), "w", encoding="ascii") as fh:
+            fh.write("\n".join(p_slots) + "\n")
+    if g_slots:
+        with open(os.path.join(team_dir, "gk_order.ini"), "w", encoding="ascii") as fh:
+            fh.write("\n".join(g_slots) + "\n")
+
+
+def _write_realuni_livecpk(
+    session: FLSession,
+    dst_tid: int,
+    slot_tex_files: dict[str, dict[str, bytes]],
+    template_tid: int = 101,
+) -> list[str]:
+    """Write native Fox Engine realUni.bin + Asset/.../*.ftex in livecpk\\FLOTPE so kits work in Edit Mode too."""
+    written: list[str] = []
+    slot_to_kind = {"p1": "1st", "p2": "2nd", "p3": "3rd", "p4": "4th", "g1": "GK1st", "g2": "GK2nd"}
+    uni_dir = os.path.join(
+        session.output_livecpk_dir, "common", "character0", "model", "character", "uniform", "team", str(dst_tid)
+    )
+    tex_dir = os.path.join(
+        session.output_livecpk_dir, "Asset", "model", "character", "uniform", "texture", "#windx11"
+    )
+    os.makedirs(uni_dir, exist_ok=True)
+    os.makedirs(tex_dir, exist_ok=True)
+
+    # Read a 120-byte licensed template realUni.bin (e.g. Arsenal 101)
+    tmpl_p1 = session.game_files.read(
+        f"common/character0/model/character/uniform/team/{template_tid}/{template_tid}_DEF_1st_realUni.bin"
+    )
+    tmpl_g1 = session.game_files.read(
+        f"common/character0/model/character/uniform/team/{template_tid}/{template_tid}_DEF_GK1st_realUni.bin"
+    ) or tmpl_p1
+
+    for slot, files in slot_tex_files.items():
+        kind = slot_to_kind.get(slot.lower())
+        if not kind:
+            continue
+        # Find main kit texture + optional _back/_chest/_leg/_name
+        main_blob = back_blob = chest_blob = leg_blob = name_blob = None
+        for fn, blob in files.items():
+            fl = fn.lower()
+            if not fl.endswith(".ftex"):
+                continue
+            if "_back" in fl:
+                back_blob = blob
+            elif "_chest" in fl:
+                chest_blob = blob
+            elif "_leg" in fl:
+                leg_blob = blob
+            elif "_name" in fl:
+                name_blob = blob
+            elif not any(x in fl for x in ("_srm", "_nrm", "_mask")):
+                main_blob = blob
+        if not main_blob:
+            continue
+
+        # Texture stem max 15 ASCII chars (16 B field with NUL)
+        stem = f"u{dst_tid:05d}{slot.lower()}"[:10]
+        def _put_tex(suf: str, blob: bytes | None) -> str:
+            if not blob:
+                return ""
+            tname = f"{stem}{suf}"[:15]
+            dst_t = os.path.join(tex_dir, f"{tname}.ftex")
+            with open(dst_t, "wb") as fh:
+                fh.write(blob)
+            written.append(dst_t)
+            return tname
+
+        t_main = _put_tex("", main_blob)
+        t_back = _put_tex("_b", back_blob)
+        t_chest = _put_tex("_c", chest_blob)
+        t_leg = _put_tex("_l", leg_blob)
+        t_name = _put_tex("_n", name_blob)
+
+        tmpl = tmpl_g1 if kind.startswith("GK") else tmpl_p1
+        if tmpl and len(tmpl) >= 120:
+            buf = bytearray(tmpl[:120])
+            for off, txt in ((40, t_main), (56, t_back), (72, t_chest), (88, t_leg), (104, t_name)):
+                if txt:
+                    enc = txt.encode("ascii")[:15]
+                    buf[off : off + 16] = enc + b"\x00" * (16 - len(enc))
+            dst_u = os.path.join(uni_dir, f"{dst_tid}_DEF_{kind}_realUni.bin")
+            with open(dst_u, "wb") as fh:
+                fh.write(buf)
+            written.append(dst_u)
+    return written
+
+
 def install_league_logo_livecpk(session: FLSession, dst_cid: int, logo_img: Image.Image) -> list[str]:
-    """Install competition logo PNG into SiderAddons\\livecpk\\FLOTPE\\common\\render\\symbol\\emblemLc\\."""
+    """Install all 6 mandatory competition logo variants into SiderAddons\\livecpk\\FLOTPE\\...\\emblemLc\\."""
     logo_dir = os.path.join(session.output_livecpk_dir, "common", "render", "symbol", "emblemLc")
     os.makedirs(logo_dir, exist_ok=True)
     rgba = logo_img.convert("RGBA")
     written = []
     for suffix, size in (
         (f"emb_{dst_cid:04d}_l.png", (256, 256)),
-        (f"emb_{dst_cid:04d}_ll.png", (256, 256)),
+        (f"emb_{dst_cid:04d}_ll.png", (512, 512)),
         (f"emb_{dst_cid:04d}_w_l.png", (256, 256)),
+        (f"emb_{dst_cid:04d}_w_ll.png", (512, 512)),
+        (f"emb_{dst_cid:04d}_b_l.png", (256, 256)),
+        (f"emb_{dst_cid:04d}_b_ll.png", (512, 512)),
     ):
         dst = os.path.join(logo_dir, suffix)
         rgba.resize(size, Image.LANCZOS).save(dst, "PNG")
@@ -560,12 +664,16 @@ def install_league_logo_livecpk(session: FLSession, dst_cid: int, logo_img: Imag
 
 
 def install_emblem_livecpk(session: FLSession, dst_tid: int, emblem_img: Image.Image) -> list[str]:
-    """Install team emblem PNG into SiderAddons\\livecpk\\FLOTPE\\common\\render\\symbol\\flag\\."""
+    """Install all 3 mandatory team crest sizes (_r_ll 512, _r_l 256, _r 128) into livecpk\\FLOTPE."""
     flag_dir = os.path.join(session.output_livecpk_dir, "common", "render", "symbol", "flag")
     os.makedirs(flag_dir, exist_ok=True)
     rgba = emblem_img.convert("RGBA")
     written = []
-    for suffix, size in ((f"e_{dst_tid:06d}_r_l.png", (256, 256)), (f"e_{dst_tid:06d}_r.png", (128, 128))):
+    for suffix, size in (
+        (f"e_{dst_tid:06d}_r_ll.png", (512, 512)),
+        (f"e_{dst_tid:06d}_r_l.png", (256, 256)),
+        (f"e_{dst_tid:06d}_r.png", (128, 128)),
+    ):
         dst = os.path.join(flag_dir, suffix)
         rgba.resize(size, Image.LANCZOS).save(dst, "PNG")
         written.append(dst)
@@ -581,102 +689,73 @@ def install_raw_kits_sider(
     team_name: str,
     raw_slots: dict[str, dict[str, bytes]],
 ) -> list[str]:
-    """Install lossless raw FTEX + fonts + config.txt slots into SiderAddons\\content\\kits\\FLOTPE and update map.txt."""
-    if not raw_slots or not session.sider_dir:
+    """Install lossless raw FTEX + fonts + config.txt + order.ini/gk_order.ini + livecpk realUni.bin."""
+    if not raw_slots:
         return []
-    safe_team = re.sub(r'[<>:"/\\|?*]+', "_", team_name).strip() or f"team_{dst_tid}"
-    rel_team = os.path.join("FLOTPE", f"{dst_tid}_{safe_team}")
-    kits_root = os.path.join(session.sider_dir, "content", "kits")
-    team_dir = os.path.join(kits_root, rel_team)
-    os.makedirs(team_dir, exist_ok=True)
-
     written = []
-    for slot, files in raw_slots.items():
-        slot_dir = os.path.join(team_dir, slot)
-        os.makedirs(slot_dir, exist_ok=True)
-        for fn, blob in files.items():
-            dst = os.path.join(slot_dir, fn)
-            with open(dst, "wb") as fh:
-                fh.write(blob)
-            written.append(dst)
+    if session.sider_dir:
+        safe_team = _ascii_safe(team_name, f"team_{dst_tid}")
+        rel_team = os.path.join("FLOTPE", f"{dst_tid}_{safe_team}")
+        kits_root = os.path.join(session.sider_dir, "content", "kits")
+        team_dir = os.path.join(kits_root, rel_team)
+        os.makedirs(team_dir, exist_ok=True)
 
-    map_path = os.path.join(kits_root, "map.txt")
-    if os.path.isfile(map_path):
-        backup.make_backup(map_path)
-        with open(map_path, encoding="utf-8-sig", errors="replace") as fh:
-            lines = fh.readlines()
-    else:
-        lines = []
-    new_lines = []
-    for line in lines:
-        s = line.strip()
-        if s and not s.startswith("#") and not s.startswith(";"):
-            first = s.split(",", 1)[0].strip()
-            if first.isdigit() and int(first) == dst_tid:
-                new_lines.append("# [FL:OTPE replaced] " + line)
-                continue
-        new_lines.append(line)
-    new_lines.append(f'{dst_tid}, "{rel_team}"   # FL:OTPE\n')
-    with open(map_path, "w", encoding="utf-8") as fh:
-        fh.writelines(new_lines)
-    session.kits.refresh_sider_map()
+        for slot, files in raw_slots.items():
+            slot_dir = os.path.join(team_dir, slot)
+            os.makedirs(slot_dir, exist_ok=True)
+            for fn, blob in files.items():
+                dst = os.path.join(slot_dir, fn)
+                with open(dst, "wb") as fh:
+                    fh.write(blob)
+                written.append(dst)
+        _write_kit_orders(team_dir)
+
+        map_path = os.path.join(kits_root, "map.txt")
+        if os.path.isfile(map_path):
+            backup.make_backup(map_path)
+            with open(map_path, encoding="utf-8-sig", errors="replace") as fh:
+                lines = fh.readlines()
+        else:
+            lines = []
+        new_lines = []
+        for line in lines:
+            s = line.strip()
+            if s and not s.startswith("#") and not s.startswith(";"):
+                first = s.split(",", 1)[0].strip()
+                if first.isdigit() and int(first) == dst_tid:
+                    new_lines.append("# [FL:OTPE replaced] " + line)
+                    continue
+            new_lines.append(line)
+        new_lines.append(f'{dst_tid}, "{rel_team}"\n')
+        with open(map_path, "w", encoding="utf-8") as fh:
+            fh.writelines(new_lines)
+        session.kits.refresh_sider_map()
+
+    # Also write native livecpk realUni.bin + FTEX textures so kits render in Edit Mode & without Kitserver
+    written.extend(_write_realuni_livecpk(session, dst_tid, raw_slots))
+    if session.sider_dir:
+        ensure_sider_livecpk_root(session.sider_dir, LIVECPK_ROOT_NAME)
     return written
 
 
 def install_kits_sider(session: FLSession, dst_tid: int, team_name: str, kits_map: dict[str, Image.Image]) -> list[str]:
-    """Install 2048x2048 FTEX kits into SiderAddons\\content\\kits\\FLOTPE\\<team> and update map.txt."""
-    if not kits_map or not session.sider_dir:
+    """Install 2048x2048 FTEX kits into SiderAddons\\content\\kits\\FLOTPE\\<tid>_<ascii> + order.ini + realUni.bin."""
+    if not kits_map:
         return []
-    safe_team = re.sub(r'[<>:"/\\|?*]+', "_", team_name).strip() or f"team_{dst_tid}"
-    rel_team = os.path.join("FLOTPE", f"{dst_tid}_{safe_team}")
-    kits_root = os.path.join(session.sider_dir, "content", "kits")
-    team_dir = os.path.join(kits_root, rel_team)
-    os.makedirs(team_dir, exist_ok=True)
-
-    written = []
+    raw_slots: dict[str, dict[str, bytes]] = {}
     for slot, img in kits_map.items():
-        slot_dir = os.path.join(team_dir, slot)
-        os.makedirs(slot_dir, exist_ok=True)
         tex_name = f"u{dst_tid}{slot}"
-        ftex_path = os.path.join(slot_dir, f"{tex_name}.ftex")
         kit_rgba = img.convert("RGBA")
         if kit_rgba.size != (2048, 2048):
             kit_rgba = kit_rgba.resize((2048, 2048), Image.LANCZOS)
-        with open(ftex_path, "wb") as fh:
-            fh.write(ftex.from_image(kit_rgba))
-        cfg_path = os.path.join(slot_dir, "config.txt")
-        if not os.path.isfile(cfg_path):
-            with open(cfg_path, "w", encoding="utf-8") as fh:
-                fh.write(
-                    f"ShortSleevesModel=1\nShirtModel=144\nCollar=1\nTightKit=0\n"
-                    f"Name=0\nNameShape=0\nNameY=13\nNameSize=9\n"
-                    f"BackNumberY=19\nBackNumberSize=25\n"
-                    f"KitFile={tex_name}\n"
-                )
-        written.append(ftex_path)
-
-    # Update content/kits/map.txt non-destructively (comment out old lines for dst_tid)
-    map_path = os.path.join(kits_root, "map.txt")
-    if os.path.isfile(map_path):
-        backup.make_backup(map_path)
-        with open(map_path, encoding="utf-8-sig", errors="replace") as fh:
-            lines = fh.readlines()
-    else:
-        lines = []
-    new_lines = []
-    for line in lines:
-        s = line.strip()
-        if s and not s.startswith("#") and not s.startswith(";"):
-            first = s.split(",", 1)[0].strip()
-            if first.isdigit() and int(first) == dst_tid:
-                new_lines.append("# [FL:OTPE replaced] " + line)
-                continue
-        new_lines.append(line)
-    new_lines.append(f'{dst_tid}, "{rel_team}"   # FL:OTPE\n')
-    with open(map_path, "w", encoding="utf-8") as fh:
-        fh.writelines(new_lines)
-    session.kits.refresh_sider_map()
-    return written
+        cfg_txt = (
+            f"ShortSleevesModel=1\nShirtModel=144\nCollar=1\nTightKit=0\n"
+            f"Name=0\nNameShape=0\nNameY=13\nNameSize=9\n"
+            f"BackNumberY=19\nBackNumberSize=25\n"
+            f"KitFile={tex_name}\n"
+        ).encode("utf-8")
+        raw_slots[slot] = {f"{tex_name}.ftex": ftex.from_image(kit_rgba), "config.txt": cfg_txt}
+    return install_raw_kits_sider(session, dst_tid, team_name, raw_slots)
 
 
 def apply_plan(
