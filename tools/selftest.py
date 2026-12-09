@@ -147,6 +147,24 @@ def test_uniparam_kit_registration():
             uc = uniparam.UniColor.parse(fh.read())
         assert sorted(uc.recs) == [101, 71582, 71590] and uc.recs[71582][4] == 3
         assert kitreg.is_registered(sess, 71582) and not kitreg.is_registered(sess, 71583)
+        # new club cloned from 101 (no Kitserver folder): gets 101's definitions under its engine name
+        sess.kits = types.SimpleNamespace(sider_map={}, refresh_sider_map=lambda: None)
+        kitreg.clone_team_kits(sess, 101, 71583)
+        with open(out, "rb") as fh:
+            got = uniparam.UniformParameter.parse(fh.read())
+        assert got.get("6047_ACL_1st_realUni.bin") == tmpl and got.get("6047_ACL_GK1st_realUni.bin") == tmpl
+        assert kitreg.is_registered(sess, 71583)
+        # the other tool (sibling livecpk folder) sees and keeps these clubs; both copies end identical
+        sess2 = types.SimpleNamespace(
+            output_livecpk_dir=os.path.join(td, "PES21EditorAIo"), game_files=gf, kits=sess.kits
+        )
+        kitreg.clone_team_kits(sess2, 101, 71584)
+        out2 = os.path.join(sess2.output_livecpk_dir, *uniparam.UNIPARAM_PATH.split("/"))
+        with open(out, "rb") as f1, open(out2, "rb") as f2:
+            a, b2 = f1.read(), f2.read()
+        assert a == b2
+        names = uniparam.UniformParameter.parse(a).names()
+        assert {"6046_ACL_1st_realUni.bin", "6047_ACL_1st_realUni.bin", "6048_ACL_1st_realUni.bin"} <= names
     print("[OK] UniformParameter.bin / UniColor.bin kit registration")
 
 

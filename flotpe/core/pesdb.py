@@ -68,6 +68,40 @@ SKILL_BITS = (
     502, 491, 504, 517, 503, 530, 492, 516, 486, 489, 531, 526, 510, 529, 447, 520,
 )
 
+# 15 free, clean regulation IDs that already have league-shaped rows in FL_2027.exe's
+# static 165-row Select Team / Master League parameter table (Matozanato research).
+NATIVE_SELECTABLE_REG_IDS: tuple[int, ...] = (
+    11, 60, 61, 62, 93, 94, 96, 98, 138, 139, 140, 143, 144, 145, 146,
+)
+
+# Competition.bin byte +3 (`area = r[3] >> 3`): controls the country flag displayed next to a league in-game.
+COMP_AREAS: tuple[tuple[int, str], ...] = (
+    (1, "International / Continental"),
+    (2, "England"),
+    (3, "France"),
+    (4, "Spain"),
+    (5, "Italy"),
+    (6, "Portugal"),
+    (7, "Netherlands"),
+    (8, "Belgium"),
+    (9, "Russia"),
+    (10, "Greece"),
+    (11, "Switzerland"),
+    (12, "Denmark"),
+    (15, "Scotland"),
+    (16, "Brazil"),
+    (17, "Argentina"),
+    (18, "Chile"),
+    (19, "Colombia"),
+    (21, "China"),
+    (22, "Germany"),
+    (23, "United States"),
+    (24, "Japan"),
+    (26, "Custom / Other"),
+    (27, "Turkey"),
+    (28, "Saudi Arabia"),
+)
+
 PLAYING_STYLES = (
     "None", "Goal Poacher", "Dummy Runner", "Fox in the Box", "Prolific Winger",
     "Classic No. 10", "Hole Player", "Box-to-Box", "Anchor Man", "The Destroyer",
@@ -1117,19 +1151,22 @@ class PesDatabase:
             next_row += 1
         self.dirty_tables.add("PlayerAssignment")
 
-        # Clone Tactics + TacticsFormation
-        src_tac = next(((k, strat) for k, club, strat in self.tactics_rows if club == source_tid), None)
-        if src_tac is not None:
-            src_key, src_strat = src_tac
-            new_key = max((k for k, _, _ in self.tactics_rows), default=0) + 1
-            self.tactics_rows.append((new_key, new_tid, src_strat))
-            self._tactics_by_team[new_tid] = new_key
-            self._formation_raw_order.append(new_key)
-            src_variants = self.formations.get(src_key, [[], [], []])
-            self.formations[new_key] = [
-                [FormationSlot(s.place, s.role, s.depth, s.width) for s in var]
-                for var in src_variants
-            ]
+        # Clone ALL Tactics rows for source_tid (every team in FL 2027 requires 2 rows in Tactics.bin!)
+        src_tacs = [(k, strat) for k, club, strat in self.tactics_rows if club == source_tid]
+        if src_tacs:
+            next_key = max((k for k, _, _ in self.tactics_rows), default=0) + 1
+            for src_key, src_strat in src_tacs:
+                new_key = next_key
+                next_key += 1
+                self.tactics_rows.append((new_key, new_tid, src_strat))
+                if new_tid not in self._tactics_by_team:
+                    self._tactics_by_team[new_tid] = new_key
+                self._formation_raw_order.append(new_key)
+                src_variants = self.formations.get(src_key, [[], [], []])
+                self.formations[new_key] = [
+                    [FormationSlot(s.place, s.role, s.depth, s.width) for s in var]
+                    for var in src_variants
+                ]
             self.dirty_tables.add("Tactics")
             self.dirty_tables.add("TacticsFormation")
 
@@ -1154,6 +1191,7 @@ class PesDatabase:
         template_cid: int | None = None,
         team_ids: list[int] | None = None,
         remove_from_other_league: bool = True,
+        area: int | None = None,
     ) -> CompetitionRecord:
         """Create a brand-new domestic league in Competition.bin, CompetitionRegulation.bin, and CompetitionEntry.bin."""
         nm = name.strip()
@@ -1182,6 +1220,8 @@ class PesDatabase:
         else:
             c_raw = bytearray(COMP_REC)
             c_raw[0:3] = b"\x64\xc8\x00"
+        if area is not None:
+            c_raw[3] = ((area & 0x1F) << 3) | (c_raw[3] & 0x07)
         c_raw[4] = 0  # parent = 0 (top-level domestic league)
         c_raw[5] = new_cid & 0xFF
         c_raw[6] = (c_raw[6] & 0xF0) | (conf & 0x0F)
@@ -1217,9 +1257,12 @@ class PesDatabase:
             tpl_reg = next((r for r in self._reg_records if r[9] == 4), None)
 
         reg_buf = bytearray(tpl_reg) if tpl_reg is not None else bytearray(REG_REC)
-        max_reg_id = max((struct.unpack_from("<H", r, 2)[0] for r in self._reg_records), default=200)
+        used_reg_ids = {struct.unpack_from("<H", r, 2)[0] for r in self._reg_records}
+        new_reg_id = next((cand for cand in NATIVE_SELECTABLE_REG_IDS if cand not in used_reg_ids), None)
+        if new_reg_id is None:
+            new_reg_id = (max(used_reg_ids, default=200) + 1) & 0xFFFF
         struct.pack_into("<H", reg_buf, 0, 0)  # never inherit template's lower_reg_id
-        struct.pack_into("<H", reg_buf, 2, (max_reg_id + 1) & 0xFFFF)
+        struct.pack_into("<H", reg_buf, 2, new_reg_id)
         struct.pack_into("<H", reg_buf, 4, 0)  # never inherit template's upper_reg_id
         reg_buf[8] = new_cid & 0xFF
         reg_buf[9] = 4  # league
@@ -1238,6 +1281,18 @@ class PesDatabase:
         else:
             self.rebuild_indexes()
         return comp
+
+    def set_competition_area(self, comp_id: int, area: int) -> bool:
+        """Set country/flag `area` (0..31) in Competition.bin byte +3 (`area << 3`)."""
+        comp = self.competitions.get(comp_id)
+        if comp is None or len(comp.raw) != COMP_REC:
+            return False
+        buf = bytearray(comp.raw)
+        buf[3] = ((area & 0x1F) << 3) | (buf[3] & 0x07)
+        comp.raw = bytes(buf)
+        comp.area = area & 0x1F
+        self.dirty_tables.add("Competition")
+        return True
 
     def _find_league_reg(self, comp_id: int) -> bytearray | None:
         for r in self._reg_records:
@@ -1420,12 +1475,15 @@ class PesDatabase:
                     e.slot = idx
             self.dirty_tables.add("CompetitionEntry")
 
-        # Remove tactics & formation entries
-        key = self._tactics_by_team.pop(team_id, None)
-        if key is not None:
+        # Remove ALL tactics & formation entries for this team (2 rows per team in FL 2027)
+        self._tactics_by_team.pop(team_id, None)
+        removed_keys = [k for k, club, _ in self.tactics_rows if club == team_id]
+        if removed_keys:
+            rem_set = set(removed_keys)
             self.tactics_rows = [(k, club, s) for k, club, s in self.tactics_rows if club != team_id]
-            self.formations.pop(key, None)
-            self._formation_raw_order = [k for k in self._formation_raw_order if k != key]
+            for k in removed_keys:
+                self.formations.pop(k, None)
+            self._formation_raw_order = [k for k in self._formation_raw_order if k not in rem_set]
             self.dirty_tables.add("Tactics")
             self.dirty_tables.add("TacticsFormation")
 

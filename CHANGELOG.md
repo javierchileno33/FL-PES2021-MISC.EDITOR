@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.14
+- **OTPE and MEGA EDITOR share their kit registrations**: `UniformParameter.bin` / `UniColor.bin` in `livecpk\FLOTPE` and `livecpk\PES21EditorAIo` are merged and kept identical, so the clubs registered by either tool keep their kits whichever folder is first in `sider.ini`.
+- **Synced with FL/PES 2021 MEGA EDITOR 0.2.14**: both tools now share the same core modules (`pesdb.py`, `ftex.py`, `kits.py`, `uniparam.py`, `kitreg.py`, `cpk.py`, `editfile.py`, `backup.py`, `gamefiles.py`), following FL-PES-2021-CONOCIMIENTO doc 10.
+- **New clubs get both `Tactics.bin` rows** (FL 2027 keeps 2 rows per team): cloning a club now copies every tactics row and formation of the source club, and deleting a club removes all of them.
+- **New leagues use the 15 native selectable `reg_id`s** (`11, 60, 61, 62, 93, ...`) so they show up in Select Team / Master League, and `create_new_league()` accepts the country/flag `area` (`Competition.bin` byte `+3`).
+- **Black kit previews fixed**: BC7 kits that store `alpha = 0` on the fabric are previewed without the alpha channel.
+- `kitreg.clone_team_kits()`: gives a freshly created club its own Kitserver kits, or the source club's kit definitions, registered in `UniformParameter.bin`.
+
 ## 0.0.13
 - **Kits of new clubs fixed in game (`UniformParameter.bin`)**: Sider's `kits.lua` logged *"we have kitserver kits for: <tid>, but the team is unlicensed. Disabling kits."* because new clubs had no entry in `UniformParameter.bin`. OTPE now registers every club it gives kits to in `livecpk\FLOTPE\...\uniform\team\UniformParameter.bin` (+ `UniColor.bin`, so all its kits are offered in the kit menus).
 - **Correct engine kit names**: kit definitions are named after `num = tid & 0x23FFF` + a range tag, not the raw id: club `71582` is looked up as `6046/6046_ACL_1st_realUni.bin`. The old `71582/71582_DEF_*` files (never read by the game) are removed when a club is re-registered.

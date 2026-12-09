@@ -143,7 +143,8 @@ def _render_single_kit(
 
 def render_front_back(kit_img: Image.Image, lang: str = "es") -> Image.Image:
     """Render a 2D side-by-side Front & Back preview from a PES 2021/FL kit texture."""
-    im = kit_img.convert("RGBA")
+    # Strip FTEX alpha (BC7 kits often store alpha=0 on fabric pixels, which causes PIL LANCZOS to turn RGB black)
+    im = kit_img.convert("RGB").convert("RGBA")
 
     # PES 2021 UV coordinates (2048x2048):
     # Front chest: x 635..1415, y 940..1855 (right side up)

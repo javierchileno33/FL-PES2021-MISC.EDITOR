@@ -1,7 +1,7 @@
 """Register kits of new clubs in the game's kit database (UniformParameter.bin + UniColor.bin).
 
 Sider's kits.lua only enables Kitserver kits for a team that ``ctx.kits.get(team_id, 0)`` knows,
-i.e. a team with an entry in UniformParameter.bin.  Clubs created by FL: OTPE had none, so
+i.e. a team with an entry in UniformParameter.bin.  Clubs created by FL: OTPE / MEGA EDITOR had none, so
 kits.lua logged "the team is unlicensed. Disabling kits." and the club played in the fallback kit.
 """
 
@@ -17,10 +17,51 @@ from . import backup, ftex, uniparam
 TEX_DIR_PARTS = ("Asset", "model", "character", "uniform", "texture", "#windx11")
 SLOT_TO_KIND = {"p1": "1st", "p2": "2nd", "p3": "3rd", "p4": "4th", "g1": "GK1st", "g2": "GK2nd"}
 TEMPLATE_TID = 101  # Arsenal: licensed 120-byte realUni template
+# livecpk folders of FL: OTPE and FL/PES 2021 MEGA EDITOR.  Only the first one in sider.ini is read
+# by the game, so both tools merge each other's registrations and keep the copies identical.
+SIBLING_ROOTS = ("FLOTPE", "PES21EditorAIo")
 
 
 def _out_path(session, inner: str) -> str:
     return os.path.join(session.output_livecpk_dir, *inner.split("/"))
+
+
+def _sibling_paths(session, inner: str) -> list[str]:
+    """Same file inside the other tool's livecpk folder(s) (existing files only)."""
+    own = os.path.normcase(os.path.abspath(session.output_livecpk_dir))
+    parent = os.path.dirname(own)
+    out = []
+    for name in SIBLING_ROOTS:
+        root = os.path.join(parent, name)
+        if os.path.normcase(os.path.abspath(root)) == own:
+            continue
+        p = os.path.join(root, *inner.split("/"))
+        if os.path.isfile(p):
+            out.append(p)
+    return out
+
+
+def _read_siblings(session, inner: str) -> list[bytes]:
+    out = []
+    for p in _sibling_paths(session, inner):
+        try:
+            with open(p, "rb") as fh:
+                out.append(fh.read())
+        except OSError:
+            pass
+    return out
+
+
+def _write_everywhere(session, inner: str, data: bytes, broot: str | None) -> list[str]:
+    """Write our copy and refresh the other tool's copy if it has one."""
+    p = _out_path(session, inner)
+    targets = [p] + _sibling_paths(session, inner)
+    for t in targets:
+        os.makedirs(os.path.dirname(t), exist_ok=True)
+        backup.make_backup(t, broot)
+        with open(t, "wb") as fh:
+            fh.write(data)
+    return targets
 
 
 def _backup_root(session) -> str | None:
@@ -47,7 +88,33 @@ def load_uniparam(session) -> uniparam.UniformParameter:
             "UniformParameter.bin not found in livecpk or the game CPKs "
             f"({uniparam.UNIPARAM_PATH}). Kits of new clubs cannot be registered."
         )
-    return uniparam.UniformParameter.parse(data)
+    up = uniparam.UniformParameter.parse(data)
+    have = up.names()
+    for sib in _read_siblings(session, uniparam.UNIPARAM_PATH):
+        try:
+            other = uniparam.UniformParameter.parse(sib)
+        except ValueError:
+            continue
+        for n, b in other.items:
+            if n not in have:
+                up.items.append((n, b))
+                have.add(n)
+    return up
+
+
+def load_unicolor(session) -> uniparam.UniColor | None:
+    data = _read_current(session, uniparam.UNICOLOR_PATH)
+    if not data:
+        return None
+    uc = uniparam.UniColor.parse(data)
+    for sib in _read_siblings(session, uniparam.UNICOLOR_PATH):
+        try:
+            other = uniparam.UniColor.parse(sib)
+        except ValueError:
+            continue
+        for tid, rec in other.recs.items():
+            uc.recs.setdefault(tid, rec)
+    return uc
 
 
 def is_registered(session, tid: int, up: uniparam.UniformParameter | None = None) -> bool:
@@ -81,7 +148,7 @@ def template_blobs(session, up: uniparam.UniformParameter | None = None, templat
 
 
 def register_team_kits(session, tid: int, blobs: dict[str, bytes]) -> list[str]:
-    """Add/replace ``tid``'s entries in UniformParameter.bin (+ UniColor.bin) under livecpk\\FLOTPE,
+    """Add/replace ``tid``'s entries in UniformParameter.bin (+ UniColor.bin) under the tool's livecpk folder,
     and write the loose per-club definition files with the names the engine asks for."""
     written: list[str] = []
     if not blobs:
@@ -90,12 +157,7 @@ def register_team_kits(session, tid: int, blobs: dict[str, bytes]) -> list[str]:
 
     up = load_uniparam(session)
     up.set_team(tid, blobs)
-    p = _out_path(session, uniparam.UNIPARAM_PATH)
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    backup.make_backup(p, broot)
-    with open(p, "wb") as fh:
-        fh.write(up.build())
-    written.append(p)
+    written.extend(_write_everywhere(session, uniparam.UNIPARAM_PATH, up.build(), broot))
 
     for kind, blob in blobs.items():
         lp = _out_path(session, uniparam.loose_path(tid, kind))
@@ -104,18 +166,12 @@ def register_team_kits(session, tid: int, blobs: dict[str, bytes]) -> list[str]:
             fh.write(blob)
         written.append(lp)
 
-    uc_data = _read_current(session, uniparam.UNICOLOR_PATH)
-    if uc_data:
-        try:
-            uc = uniparam.UniColor.parse(uc_data)
-            if uc.set_team(tid, blobs):
-                cp = _out_path(session, uniparam.UNICOLOR_PATH)
-                backup.make_backup(cp, broot)
-                with open(cp, "wb") as fh:
-                    fh.write(uc.build())
-                written.append(cp)
-        except ValueError:
-            pass
+    try:
+        uc = load_unicolor(session)
+        if uc is not None and uc.set_team(tid, blobs):
+            written.extend(_write_everywhere(session, uniparam.UNICOLOR_PATH, uc.build(), broot))
+    except ValueError:
+        pass
 
     _remove_legacy_files(session, tid)
     return written
@@ -263,6 +319,25 @@ def ensure_registered(session, tid: int, sider_folder: str | None = None) -> lis
     return register_team_kits(
         session, tid, {"1st_realUni": tmpl["outfield"], "2nd_realUni": tmpl["outfield"], "GK1st_realUni": tmpl["gk"]}
     )
+
+
+def clone_team_kits(session, src_tid: int, dst_tid: int) -> list[str]:
+    """Give a freshly created club ``dst_tid`` working kits: its own Kitserver textures if map.txt
+    has a folder for it, else the realUni definitions of ``src_tid`` (the club it was cloned from),
+    else the template kit.  Registers them in UniformParameter.bin with the engine's names."""
+    up = load_uniparam(session)
+    try:
+        session.kits.refresh_sider_map()
+    except Exception:
+        pass
+    folder = getattr(session.kits, "sider_map", {}).get(dst_tid)
+    slots = read_sider_slots(folder) if folder else {}
+    if slots:
+        return write_club_kits(session, dst_tid, slots)
+    src = up.team_entries(src_tid)
+    if src:
+        return register_team_kits(session, dst_tid, src)
+    return ensure_registered(session, dst_tid)
 
 
 def repair_all(session, only_in_db: bool = True) -> list[int]:

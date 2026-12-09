@@ -49,7 +49,7 @@ def to_image(b: bytes) -> Image.Image:
     n = w * h
     if fmt == 0 or len(data) >= n * 4:
         return Image.frombytes("RGBA", (w, h), data[:n * 4], "raw", "BGRA")
-    if fmt == 2:
+    if fmt in (1, 2):
         return Image.open(io.BytesIO(_dds(w, h, b"DXT1", data))).convert("RGBA")
     if fmt == 3:
         return Image.open(io.BytesIO(_dds(w, h, b"DXT3", data))).convert("RGBA")
