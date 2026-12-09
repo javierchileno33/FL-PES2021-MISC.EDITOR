@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.0.12
+- **Sider `sider.ini` top priority fix**: `ensure_sider_livecpk_root()` now moves `cpk.root = ".\livecpk\FLOTPE"` to the **#1 top slot** on Save (above `PES21EditorAIo` or any other `livecpk` folder) so stolen leagues, clubs, squads, and crests are never shadowed by older `pesdb` files.
+
 ## 0.0.11
 - **Kits in-game fix (Sider Kitserver + Edit Mode `realUni.bin`)**:
   - Always writes mandatory `order.ini` and `gk_order.ini` for `SiderAddons\modules\common\kits.lua`.

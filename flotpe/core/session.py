@@ -83,7 +83,7 @@ def detect_fl_key(game_dir: str = "", edit_path: str = "") -> str:
 
 
 def ensure_sider_livecpk_root(sider_dir: str, folder_name: str = LIVECPK_ROOT_NAME, backup_root: str | None = BACKUP_DIR) -> bool:
-    """Ensure `cpk.root = ".\\livecpk\\<folder_name>"` is registered first in sider.ini."""
+    """Ensure `cpk.root = ".\\livecpk\\<folder_name>"` is the FIRST active cpk.root in sider.ini."""
     if not sider_dir:
         return False
     ini_path = os.path.join(sider_dir, "sider.ini")
@@ -92,15 +92,38 @@ def ensure_sider_livecpk_root(sider_dir: str, folder_name: str = LIVECPK_ROOT_NA
     target_line = f'cpk.root = ".\\livecpk\\{folder_name}"'
     with open(ini_path, encoding="utf-8", errors="replace") as fh:
         lines = fh.readlines()
-    for line in lines:
+
+    first_cpk_idx = None
+    our_idx = None
+    for i, line in enumerate(lines):
         s = line.strip()
-        if not s.startswith(";") and folder_name.lower() in s.lower() and "cpk.root" in s.lower():
-            return False
+        if not s or s.startswith(";"):
+            continue
+        if s.lower().startswith("cpk.root"):
+            if first_cpk_idx is None:
+                first_cpk_idx = i
+            if folder_name.lower() in s.lower():
+                our_idx = i
+
+    # Already first active cpk.root -> nothing to change
+    if our_idx is not None and our_idx == first_cpk_idx:
+        return False
 
     backup.make_backup(ini_path, backup_root)
+    # Remove any existing lower-priority occurrence of our root
+    if our_idx is not None:
+        lines = [
+            line for line in lines
+            if not (
+                not line.strip().startswith(";")
+                and line.strip().lower().startswith("cpk.root")
+                and folder_name.lower() in line.lower()
+            )
+        ]
+
     insert_idx = None
     for i, line in enumerate(lines):
-        if line.strip().lower().startswith("cpk.root"):
+        if not line.strip().startswith(";") and line.strip().lower().startswith("cpk.root"):
             insert_idx = i
             break
     if insert_idx is None:
