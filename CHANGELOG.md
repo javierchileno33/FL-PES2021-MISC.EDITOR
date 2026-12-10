@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.19
+- **Clubs added to a cup no longer replace the ones already in it** (`PesDatabase._next_entry_row()` / `repair_entry_row_ids()`): only the low 16 bits of a `CompetitionEntry.bin` row id are a row number; group-stage cups (EURO) pack extra data in the high bytes (`0x1829209c`). New rows were numbered `max(row_id) + 1`, so they inherited those high bytes (`0x182920d3`), and FL 2027 then kept only those clubs: after adding the Primera B to Copa Chile the game showed only the 16 Primera B clubs out of 32. New rows now take `max(row_id & 0xFFFF) + 1`, and on load the entries of leagues and knockout cups that already had packed high bytes get a plain row id (save once to write the fix). EURO entries are left untouched.
+- Synced with FL/PES 2021 MEGA EDITOR 0.2.20 (same `pesdb.py`, doc 10).
+
 ## 0.0.18
 - **Flag of new leagues in Select Team now actually loads**: `flflags.lua` (0.2.15 / 0.0.15) stopped with *"attempt to call global 'next' (a nil value)"* and Sider left it *NOT activated*, because Sider's Lua sandbox has no `next()` (nor `pcall()`). It now counts with `pairs()` and declares its own `flflags_VirtualAlloc` (no clash with `fl26comptab`). Tested against a Lua environment with only Sider's globals.
 

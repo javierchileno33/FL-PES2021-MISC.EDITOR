@@ -767,7 +767,36 @@ class PesDatabase:
                 for v in variants:
                     v.sort(key=lambda s: s.place)
 
+        if self.repair_entry_row_ids():
+            self.dirty_tables.add("CompetitionEntry")
         self.rebuild_indexes()
+
+    def _next_entry_row(self) -> int:
+        """Next free `CompetitionEntry.bin` row id.
+
+        Only the low 16 bits are a plain row number. Group-stage cups (EURO) pack extra
+        data in the high bytes (e.g. `0x1829209c`), so `max(row_id) + 1` gave new rows
+        those high bytes too, and FL 2027 then kept only those clubs in a domestic cup
+        (Copa Chile showed just the 16 Primera B clubs out of 32).
+        """
+        return max((e.row_id & 0xFFFF for e in self.comp_entries), default=0) + 1
+
+    def repair_entry_row_ids(self) -> int:
+        """Give a plain row id to entries of leagues / knockout cups that got packed high bytes.
+
+        Entries of group-stage competitions (`reg_type` 1 or 2, e.g. EURO) keep theirs.
+        Returns how many entries were changed.
+        """
+        fixed = 0
+        for e in self.comp_entries:
+            if e.row_id <= 0xFFFF:
+                continue
+            comp = self.competitions.get(e.comp_id)
+            if comp is None or comp.reg_types & {1, 2}:
+                continue
+            e.row_id = self._next_entry_row()
+            fixed += 1
+        return fixed
 
     def rebuild_indexes(self) -> None:
         self.team_squads.clear()
@@ -925,7 +954,7 @@ class PesDatabase:
         # Append to target league
         target_list = [e for e in self.comp_entries if e.comp_id == target_comp_id]
         next_slot = max((e.slot for e in target_list), default=-1) + 1
-        next_row = max((e.row_id for e in self.comp_entries), default=0) + 1
+        next_row = self._next_entry_row()
         self.comp_entries.append(CompetitionEntryRecord(tid, next_row, target_comp_id, next_slot))
         self.dirty_tables.add("CompetitionEntry")
         self.rebuild_indexes()
@@ -1110,7 +1139,7 @@ class PesDatabase:
                 self.remove_team_from_comp(team_id, old_comp)
         target_list = [e for e in self.comp_entries if e.comp_id == comp_id]
         next_slot = max((e.slot for e in target_list), default=-1) + 1
-        next_row = max((e.row_id for e in self.comp_entries), default=0) + 1
+        next_row = self._next_entry_row()
         self.comp_entries.append(CompetitionEntryRecord(team_id, next_row, comp_id, next_slot))
         self.dirty_tables.add("CompetitionEntry")
         self.rebuild_indexes()
