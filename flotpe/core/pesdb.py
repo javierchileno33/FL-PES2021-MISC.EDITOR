@@ -1561,20 +1561,33 @@ class PesDatabase:
         return wesys_pack(raw, hdr)
 
     COMP_TABLES = ("Competition", "CompetitionEntry", "CompetitionRegulation")
+    # Tables rewritten on save when an older copy already sits in our own livecpk folder.
+    # Player.bin is left out: in memory it carries the EDIT00000000 overlay.
+    MIRROR_TABLES = COMP_TABLES + ("Team", "PlayerAssignment", "Tactics", "TacticsFormation")
 
-    def stale_comp_tables(self, out_root: str) -> set[str]:
-        """Competition tables already present in `out_root` that must be rewritten on save.
+    def stale_tables(self, out_root: str) -> set[str]:
+        """pesdb tables already present in `out_root` that must be rewritten on save.
 
-        Both tools put their own livecpk folder FIRST in sider.ini when saving.  A competition
-        table left over in our folder from an earlier session would then shadow the newer copy the
-        other tool wrote (doc 10).  The in-memory tables were read through the whole sider.ini
-        stack, so rewriting them keeps the game seeing exactly what the editor showed.
+        Both tools put their own livecpk folder FIRST in sider.ini when saving.  A table left
+        over in our folder from an earlier session (e.g. a Team.bin from before the other tool
+        created new clubs) would then shadow the newer copy the other tool wrote, and the game
+        loses those clubs ("(PT)(C)" names, blank crests -- doc 10).  The in-memory tables were
+        read through the whole sider.ini stack, so rewriting them keeps the game seeing exactly
+        what the editor showed.
         """
         pesdb_out = os.path.join(out_root, "common", "etc", "pesdb")
-        loaded = {"Competition": bool(self.competitions), "CompetitionEntry": bool(self.comp_entries),
-                  "CompetitionRegulation": bool(self._reg_records)}
-        return {t for t in self.COMP_TABLES
-                if loaded[t] and os.path.isfile(os.path.join(pesdb_out, f"{t}.bin"))}
+        loaded = {
+            "Competition": bool(self.competitions), "CompetitionEntry": bool(self.comp_entries),
+            "CompetitionRegulation": bool(self._reg_records), "Team": bool(self.teams),
+            "PlayerAssignment": bool(self.assignments), "Tactics": bool(self.tactics_rows),
+            "TacticsFormation": bool(self.formations),
+        }
+        return {t for t in self.MIRROR_TABLES
+                if loaded.get(t) and os.path.isfile(os.path.join(pesdb_out, f"{t}.bin"))}
+
+    def stale_comp_tables(self, out_root: str) -> set[str]:
+        """Kept for callers of 0.2.15 / 0.0.15; same as `stale_tables`."""
+        return self.stale_tables(out_root)
 
     def write_livecpk(self, out_root: str, tables: set[str] | None = None) -> list[str]:
         """Write modified (or specified) pesdb tables into `<out_root>/common/etc/pesdb/`."""

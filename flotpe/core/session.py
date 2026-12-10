@@ -283,7 +283,7 @@ class FLSession:
         if save_livecpk and self.db.dirty_tables:
             out_pesdb = os.path.join(self.output_livecpk_dir, "common", "etc", "pesdb")
             os.makedirs(out_pesdb, exist_ok=True)
-            tables = set(self.db.dirty_tables) | self.db.stale_comp_tables(self.output_livecpk_dir)
+            tables = set(self.db.dirty_tables) | self.db.stale_tables(self.output_livecpk_dir)
             for name in sorted(tables):
                 fname = name if name.endswith(".bin") else f"{name}.bin"
                 dst = os.path.join(out_pesdb, fname)

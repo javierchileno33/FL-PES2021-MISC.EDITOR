@@ -1,4 +1,4 @@
 """FL: OTPE (Off The Pitch Editor) for SP Football Life 2027 (and PES 2021)."""
 
-__version__ = "0.0.15"
+__version__ = "0.0.16"
 APP_NAME = "FL: OTPE"
