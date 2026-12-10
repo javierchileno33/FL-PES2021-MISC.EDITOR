@@ -829,8 +829,9 @@ def steal_whole_league(
         template_cid = next((cid for cid, c in db.competitions.items() if c.is_league and db.comp_teams.get(cid)), 17)
         new_comp = db.create_new_league(
             name=final_name,
-            template_comp_id=template_cid,
-            initial_team_ids=[],
+            code=final_name,
+            template_cid=template_cid,
+            team_ids=[],
         )
         dst_cid = new_comp.id
         logs.append(f"Created new FL 2027 league '{final_name}' (ID {dst_cid}).")

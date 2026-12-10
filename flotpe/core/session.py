@@ -4,7 +4,7 @@ import json
 import os
 import struct
 
-from . import backup
+from . import backup, leagueflags
 from .editfile import EditFile
 from .gamefiles import GameFiles
 from .kits import KitsManager
@@ -179,6 +179,10 @@ class FLSession:
         self.edit_file: EditFile | None = None
         self.edit_error: str = ""
         self._try_load_edit_overlay()
+        try:
+            leagueflags.load_overrides(self.db, self.sider_dir)
+        except Exception:
+            pass
 
         self.kits = KitsManager(
             self.game_files,
@@ -279,15 +283,22 @@ class FLSession:
         if save_livecpk and self.db.dirty_tables:
             out_pesdb = os.path.join(self.output_livecpk_dir, "common", "etc", "pesdb")
             os.makedirs(out_pesdb, exist_ok=True)
-            for name in sorted(self.db.dirty_tables):
+            tables = set(self.db.dirty_tables) | self.db.stale_comp_tables(self.output_livecpk_dir)
+            for name in sorted(tables):
                 fname = name if name.endswith(".bin") else f"{name}.bin"
                 dst = os.path.join(out_pesdb, fname)
                 if os.path.isfile(dst):
                     backup.make_backup(dst, backup_root)
-            written = self.db.write_livecpk(self.output_livecpk_dir)
+            written = self.db.write_livecpk(self.output_livecpk_dir, tables)
             saved.extend(written)
             if self.sider_dir:
                 ensure_sider_livecpk_root(self.sider_dir, LIVECPK_ROOT_NAME, backup_root)
+                try:
+                    flags = leagueflags.install(self.db, self.sider_dir, backup_root=backup_root)
+                    if flags:
+                        saved.append(flags)
+                except Exception:
+                    pass
 
         if save_edit and self.edit_file is not None and (
             self.modified_players or self.modified_teams or self.modified_squads or self.modified_tactics

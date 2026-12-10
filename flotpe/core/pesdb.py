@@ -607,6 +607,8 @@ class PesDatabase:
         self.competitions: dict[int, CompetitionRecord] = {}
         self._comp_order: list[int] = []
         self._reg_records: list[bytearray] = []
+        # Manual Select Team flag per league {comp_id: country id, 0xFFFF = none} (core/leagueflags.py)
+        self.league_flags: dict[int, int] = {}
         self._orig_comp_names: dict[int, tuple[str, str]] = {}
         self.comp_entries: list[CompetitionEntryRecord] = []
         self.tactics_rows: list[tuple[int, int, bytes]] = []
@@ -1498,6 +1500,7 @@ class PesDatabase:
         del self.competitions[comp_id]
         self._comp_order = [cid for cid in self._comp_order if cid != comp_id]
         self._orig_comp_names.pop(comp_id, None)
+        self.league_flags.pop(comp_id, None)
         self.dirty_tables.add("Competition")
 
         before_r = len(self._reg_records)
@@ -1556,6 +1559,22 @@ class PesDatabase:
         else:
             raise ValueError(f"Unsupported writable table: {name}")
         return wesys_pack(raw, hdr)
+
+    COMP_TABLES = ("Competition", "CompetitionEntry", "CompetitionRegulation")
+
+    def stale_comp_tables(self, out_root: str) -> set[str]:
+        """Competition tables already present in `out_root` that must be rewritten on save.
+
+        Both tools put their own livecpk folder FIRST in sider.ini when saving.  A competition
+        table left over in our folder from an earlier session would then shadow the newer copy the
+        other tool wrote (doc 10).  The in-memory tables were read through the whole sider.ini
+        stack, so rewriting them keeps the game seeing exactly what the editor showed.
+        """
+        pesdb_out = os.path.join(out_root, "common", "etc", "pesdb")
+        loaded = {"Competition": bool(self.competitions), "CompetitionEntry": bool(self.comp_entries),
+                  "CompetitionRegulation": bool(self._reg_records)}
+        return {t for t in self.COMP_TABLES
+                if loaded[t] and os.path.isfile(os.path.join(pesdb_out, f"{t}.bin"))}
 
     def write_livecpk(self, out_root: str, tables: set[str] | None = None) -> list[str]:
         """Write modified (or specified) pesdb tables into `<out_root>/common/etc/pesdb/`."""

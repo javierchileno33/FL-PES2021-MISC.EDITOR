@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.15
+- **Flag next to new leagues in Select Team** (new shared module `core/leagueflags.py`): the game does not read that flag from `Competition.bin` (`area`); `FL_2027.exe` answers it from a hard-coded list of 23 `{slot -> country}` pairs, so leagues on the free native `reg_id`s (`11, 60, 61, ...`, e.g. Primera B de Chile) never had one. On save, the tools now write the Sider module `SiderAddons\modules\flflags.lua` (hook by Stagnant09 / Matozanato's `fl26comptab.lua`, MIT) with `{reg_id -> country}` for every new league and register it in `sider.ini`. The country comes from the league's `area` (Chile -> `flag_147`) unless a flag was chosen by hand.
+- **Competition tables no longer shadowed**: when saving, the `Competition*.bin` tables already present in the tool's own livecpk folder are rewritten too, so an old copy there cannot hide the newer one written by the other tool once this folder moves first in `sider.ini` (doc 10).
+- Stealer: creating a brand-new league no longer fails with `create_new_league() got an unexpected keyword argument`.
+- Synced with FL/PES 2021 MEGA EDITOR 0.2.15 (doc 10).
+
 ## 0.0.14
 - **OTPE and MEGA EDITOR share their kit registrations**: `UniformParameter.bin` / `UniColor.bin` in `livecpk\FLOTPE` and `livecpk\PES21EditorAIo` are merged and kept identical, so the clubs registered by either tool keep their kits whichever folder is first in `sider.ini`.
 - **Synced with FL/PES 2021 MEGA EDITOR 0.2.14**: both tools now share the same core modules (`pesdb.py`, `ftex.py`, `kits.py`, `uniparam.py`, `kitreg.py`, `cpk.py`, `editfile.py`, `backup.py`, `gamefiles.py`), following FL-PES-2021-CONOCIMIENTO doc 10.
