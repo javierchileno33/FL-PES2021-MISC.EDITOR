@@ -1,4 +1,4 @@
-"""Self-test suite for FL: Misc. Editor (synthetic + optional --real read-only check on FL 2027)."""
+"""Self-test suite for EZ MISC. EDITOR (synthetic + optional --real read-only check on FL 2027)."""
 
 import io
 import os

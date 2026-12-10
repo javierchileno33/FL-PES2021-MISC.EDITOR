@@ -1,4 +1,4 @@
-# FL: Misc. Editor (formerly FL: OTPE) for SP Football Life 2027
+# EZ MISC. EDITOR (formerly FL: Misc. Editor / FL: OTPE) for SP Football Life 2027
 
 Stealer + Daily Updater for **SP Football Life 2027** (Fox Engine / Sider 7, with future PES 2021 support). Started as a port of **[PES 13: OTPE](https://github.com/PES-GANG/PES-13-OTPE-)**.
 
@@ -29,4 +29,4 @@ python tools/selftest.py --real
 - FL database research informed by [FL Mod Studio](https://github.com/Matozanato/FootballLife-new-leagues) and [PES-13-OTPE](https://github.com/PES-GANG/PES-13-OTPE-).
 
 ## Shared core with the sibling tool
-`core/` modules `backup`, `cpk`, `editfile`, `ftex`, `gamefiles`, `kits`, `kitreg`, `pesdb` and `uniparam` are identical in [FL: Misc. Editor](https://github.com/javierchileno33/Football-Life-OPTE) and [FL/PES 2021 MEGA EDITOR](https://github.com/javierchileno33/Footbal-Life-and-PES-2021--MEGA-EDITOR). Fix them in both and check with `herramientas/check_core_sync.py` from [FL-PES-2021-CONOCIMIENTO](https://github.com/javierchileno33/FL-PES-2021-CONOCIMIENTO/blob/main/10-sincronia-otpe-megaeditor.md).
+`core/` modules `backup`, `cpk`, `editfile`, `ftex`, `gamefiles`, `kits`, `kitreg`, `pesdb` and `uniparam` are identical in [EZ MISC. EDITOR](https://github.com/javierchileno33/Football-Life-Misc.Editor) and [EZ EDITOR](https://github.com/javierchileno33/Footbal-Life-and-PES-2021--MEGA-EDITOR). Fix them in both and check with `herramientas/check_core_sync.py` from [FL-PES-2021-CONOCIMIENTO](https://github.com/javierchileno33/FL-PES-2021-CONOCIMIENTO/blob/main/10-sincronia-otpe-megaeditor.md).

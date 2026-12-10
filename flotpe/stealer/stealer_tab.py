@@ -1,4 +1,4 @@
-"""Stealer tab (Qt) for FL: Misc. Editor — steal teams & leagues from WEPES or another FL/PES21 into FL 2027."""
+"""Stealer tab (Qt) for EZ MISC. EDITOR — steal teams & leagues from WEPES or another FL/PES21 into FL 2027."""
 
 import os
 

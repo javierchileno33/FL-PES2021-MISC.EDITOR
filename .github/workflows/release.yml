@@ -1,4 +1,4 @@
-# Builds FL.Misc.Editor.<version>.exe on Windows and publishes it as a GitHub release.
+# Builds EZ.MISC.EDITOR.<version>.exe on Windows and publishes it as a GitHub release.
 name: Release
 
 on:
@@ -30,7 +30,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "v${{ steps.v.outputs.ver }}" > /dev/null 2>&1; then
+          if gh release view "ez-v${{ steps.v.outputs.ver }}" > /dev/null 2>&1; then
             echo "exists=1" >> "$GITHUB_OUTPUT"
           else
             echo "exists=0" >> "$GITHUB_OUTPUT"
@@ -50,7 +50,7 @@ jobs:
           python -m PyInstaller --noconfirm --onefile --windowed
           --icon flotpe/icon.ico
           --add-data "flotpe/icon.png;flotpe"
-          --name "FL.Misc.Editor.${{ steps.v.outputs.ver }}"
+          --name "EZ.MISC.EDITOR.${{ steps.v.outputs.ver }}"
           run_flotpe.py
 
       - name: Release
@@ -61,5 +61,5 @@ jobs:
         run: |
           python tools/notes.py "${{ steps.v.outputs.ver }}" > notes.md
           python -c "import glob,hashlib; f=glob.glob('dist/*.exe')[0]; print('SHA-256: ' + hashlib.sha256(open(f,'rb').read()).hexdigest())" >> notes.md
-          gh release create "v${{ steps.v.outputs.ver }}" "dist/FL.Misc.Editor.${{ steps.v.outputs.ver }}.exe" \
-            --title "FL: Misc. Editor ${{ steps.v.outputs.ver }}" --notes-file notes.md
+          gh release create "ez-v${{ steps.v.outputs.ver }}" "dist/EZ.MISC.EDITOR.${{ steps.v.outputs.ver }}.exe" \
+            --title "EZ MISC. EDITOR ${{ steps.v.outputs.ver }}" --notes-file notes.md --latest

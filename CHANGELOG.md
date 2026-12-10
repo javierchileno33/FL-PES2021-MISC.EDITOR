@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.0
+- **FL: Misc. Editor is now EZ MISC. EDITOR** and the version counter restarts at 0.1.0 (last FL: Misc. Editor build was 0.1.1; every entry below is the history before the rename). The exe is `EZ.MISC.EDITOR.<version>.exe` and releases use the tag `ez-v<version>` (old `v0.x` tags are the pre-rename OTPE / Misc. Editor builds). Data folders and settings keep their names (`livecpk\FLOTPE`, `content\kits\FLOTPE`, `%APPDATA%\FLOTPE`), so nothing saved before is lost. No functional changes.
+
 ## 0.1.1
 - **New Minifaces tab**: load PNGs of players, the background is cut out automatically (kept if the PNG is already transparent; tolerance slider), the face is centred and saved as a 128x128 DXT5 `.dds` identical in layout to the FL26 Regen pack minifaces, into `SiderAddons\livecpk\FLOTPE\common\render\symbol\player\<player id>.dds`. Files named `<id>.png` pick their id automatically. Old files are backed up and *Undo last install* restores them.
 

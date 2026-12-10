@@ -1,4 +1,4 @@
-"""FL: Misc. Editor main window — Stealer + Daily Updater for SP Football Life 2027 (and future PES 2021)."""
+"""EZ MISC. EDITOR main window — Stealer + Daily Updater for SP Football Life 2027 (and future PES 2021)."""
 
 import os
 import sys

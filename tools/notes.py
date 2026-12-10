@@ -21,7 +21,7 @@ def main():
                 continue
         elif inside:
             out.append(line)
-    print("\n".join(out).strip() or f"FL: Misc. Editor {ver}")
+    print("\n".join(out).strip() or f"EZ MISC. EDITOR {ver}")
 
 
 if __name__ == "__main__":
