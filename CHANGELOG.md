@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.0.20
+- Shared core synced with FL/PES 2021 MEGA EDITOR 0.2.22: `PesDatabase.fix_starting_elevens()` / `best_eleven_for_formation()`. Without `EDIT00000000` FL 2027 fields `PlayerAssignment.bin` `order` 0..10 as the Starting XI, and the game data sorts that table by position (GK, GK, GK, CB...), so teams started with keepers and defenders. MEGA has the button (Tools > Fix starting XIs); OTPE only copies the core (doc 10).
+
 ## 0.0.19
 - **Clubs added to a cup no longer replace the ones already in it** (`PesDatabase._next_entry_row()` / `repair_entry_row_ids()`): only the low 16 bits of a `CompetitionEntry.bin` row id are a row number; group-stage cups (EURO) pack extra data in the high bytes (`0x1829209c`). New rows were numbered `max(row_id) + 1`, so they inherited those high bytes (`0x182920d3`), and FL 2027 then kept only those clubs: after adding the Primera B to Copa Chile the game showed only the 16 Primera B clubs out of 32. New rows now take `max(row_id & 0xFFFF) + 1`, and on load the entries of leagues and knockout cups that already had packed high bytes get a plain row id (save once to write the fix). EURO entries are left untouched.
 - Synced with FL/PES 2021 MEGA EDITOR 0.2.20 (same `pesdb.py`, doc 10).

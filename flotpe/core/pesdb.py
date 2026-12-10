@@ -906,6 +906,60 @@ class PesDatabase:
             remaining.remove(best)
         return starters + remaining
 
+    def best_eleven_for_formation(self, team_id: int) -> list[AssignmentRecord]:
+        """Squad reordered so 0..10 is the strongest XI for the team's formation, slot by slot.
+
+        Without EDIT00000000 (or a freshly regenerated one) FL 2027 fields `PlayerAssignment`
+        `order` 0..10 as the Starting XI, in formation-slot order. The vanilla table is sorted
+        by position (GK, GK, GK, CB, ...), so every team starts with keepers and defenders.
+        """
+        squad = sorted(dict.get(self.team_squads, team_id, []), key=lambda a: a.order)
+        slots = self.team_formation(team_id, 0)[:11]
+        if len(squad) <= len(slots) or len(slots) < 11:
+            return squad
+
+        def fit(a: AssignmentRecord, role: int) -> int:
+            p = self.players.get(a.player_id) if a.player_id in self.players else None
+            if p is None:
+                return -1000
+            is_gk_slot, is_gk = role == 0, p.reg_pos == 0
+            if is_gk_slot != is_gk:
+                return -500
+            if p.reg_pos == role:
+                return p.overall() + 3  # natural position first when ratings are close
+            grade = p.pos_rating[role] if 0 <= role < len(p.pos_rating) else 0
+            return p.overall() - {2: 0, 1: 6}.get(grade, 25)
+
+        pairs = sorted(
+            ((fit(a, s.role), i, j) for i, s in enumerate(slots) for j, a in enumerate(squad)),
+            reverse=True,
+        )
+        by_slot: dict[int, AssignmentRecord] = {}
+        used: set[int] = set()
+        for _, i, j in pairs:
+            if i in by_slot or j in used:
+                continue
+            by_slot[i] = squad[j]
+            used.add(j)
+            if len(by_slot) == len(slots):
+                break
+        starters = [by_slot[i] for i in range(len(slots))]
+        return starters + [a for j, a in enumerate(squad) if j not in used]
+
+    def fix_starting_elevens(self, team_ids=None) -> int:
+        """Write the best XI per formation into PlayerAssignment `order` for every team. Returns teams changed."""
+        changed = 0
+        for tid in list(team_ids if team_ids is not None else dict.keys(self.team_squads)):
+            new = self.best_eleven_for_formation(tid)
+            if any(a.order != idx for idx, a in enumerate(new)):
+                for idx, a in enumerate(new):
+                    a.order = idx
+                dict.__setitem__(self.team_squads, tid, new)
+                changed += 1
+        if changed:
+            self.dirty_tables.add("PlayerAssignment")
+        return changed
+
     # --- Mutations ---
 
     def mark_team_dirty(self, team_id: int) -> None:
