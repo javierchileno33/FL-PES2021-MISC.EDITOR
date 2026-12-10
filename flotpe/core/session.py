@@ -198,8 +198,8 @@ class FLSession:
         ef_path = self.edit_path
         kf_path = self.key_path
         if not ef_path or not os.path.isfile(ef_path) or not kf_path or not os.path.isfile(kf_path):
-            for tid in list(self.db.team_squads.keys()):
-                self.db.team_squads[tid] = self.db.order_squad_best_eleven(tid)
+            # No EDIT00000000: the game fields PlayerAssignment `order` 0..10 as the Starting XI,
+            # so keep squads in that order (what the game uses), not a computed best XI.
             return
         try:
             with open(kf_path, "rb") as fh:
@@ -237,8 +237,7 @@ class FLSession:
         except Exception as exc:
             self.edit_error = str(exc)
             self.edit_file = None
-            for tid in list(self.db.team_squads.keys()):
-                self.db.team_squads[tid] = self.db.order_squad_best_eleven(tid)
+            # EDIT00000000 unreadable: keep PlayerAssignment `order`, which is what the game uses then.
 
     def team_formation(self, team_id: int, variant: int = 0):
         if self.edit_file is not None and team_id in self.edit_file.gp_formations:

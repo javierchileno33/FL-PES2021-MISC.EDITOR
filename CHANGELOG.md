@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.0.21
+- **Squads show the in-game Starting XI**: without a readable `EDIT00000000`, squads were reordered with a computed best XI; FL 2027 fields `PlayerAssignment.bin` `order` 0..10, so they now keep that order. Same change as FL/PES 2021 MEGA EDITOR 0.2.23.
+
 ## 0.0.20
 - Shared core synced with FL/PES 2021 MEGA EDITOR 0.2.22: `PesDatabase.fix_starting_elevens()` / `best_eleven_for_formation()`. Without `EDIT00000000` FL 2027 fields `PlayerAssignment.bin` `order` 0..10 as the Starting XI, and the game data sorts that table by position (GK, GK, GK, CB...), so teams started with keepers and defenders. MEGA has the button (Tools > Fix starting XIs); OTPE only copies the core (doc 10).
 
