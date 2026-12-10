@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.1
+- **New Minifaces tab**: load PNGs of players, the background is cut out automatically (kept if the PNG is already transparent; tolerance slider), the face is centred and saved as a 128x128 DXT5 `.dds` identical in layout to the FL26 Regen pack minifaces, into `SiderAddons\livecpk\FLOTPE\common\render\symbol\player\<player id>.dds`. Files named `<id>.png` pick their id automatically. Old files are backed up and *Undo last install* restores them.
+
 ## 0.1.0
 - **FL: OTPE is now FL: Misc. Editor**: only the **Stealer** and the **Daily Updater** tabs remain. Faces moved to AI Face Generator (FL-pes-2021-ai-face-generator) and kits will live in a separate Kit Generator. The Commentary tab was removed too.
 - The exe is now `FL.Misc.Editor.<version>.exe`. The data folder (`SiderAddons\livecpk\FLOTPE`), Sider kits folder (`content\kits\FLOTPE`) and settings (`%APPDATA%\FLOTPE`) keep their names, so nothing saved before is lost.

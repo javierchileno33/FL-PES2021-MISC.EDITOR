@@ -29,6 +29,7 @@ from .core.session import (
     save_settings,
 )
 from .daily.daily_tab import DailyTab
+from .minifaces.miniface_tab import MinifaceTab
 from .stealer.stealer_tab import StealerTab
 
 
@@ -69,10 +70,12 @@ class MainWindow(QMainWindow):
 
         self.stealer_tab = StealerTab(self)
         self.daily_tab = DailyTab(self)
+        self.miniface_tab = MinifaceTab(self)
 
         tabs = QTabWidget()
         tabs.addTab(self.stealer_tab, "Stealer")
         tabs.addTab(self.daily_tab, "Daily Updater")
+        tabs.addTab(self.miniface_tab, "Minifaces")
 
         root = QWidget()
         v = QVBoxLayout(root)
@@ -121,7 +124,7 @@ class MainWindow(QMainWindow):
             QApplication.setOverrideCursor(Qt.WaitCursor)
             self.set_status(f"Loading SP Football Life 2027 from {gdir}...")
             self.session = FLSession(gdir, edit_path=epath, key_path=kpath)
-            for tab in (self.stealer_tab, self.daily_tab):
+            for tab in (self.stealer_tab, self.daily_tab, self.miniface_tab):
                 tab.on_session_loaded()
             ef_txt = "EDIT00000000 loaded" if self.session.edit_file else "pesdb only (no EDIT00000000)"
             self.set_status(

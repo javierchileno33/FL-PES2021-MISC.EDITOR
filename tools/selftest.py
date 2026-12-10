@@ -24,6 +24,19 @@ def test_ftex_roundtrip():
     print("[OK] FTEX round-trip")
 
 
+def test_miniface():
+    from flotpe.core import miniface
+    img = Image.new("RGB", (300, 300), (30, 100, 200))
+    for x in range(100, 200):
+        for y in range(60, 240):
+            img.putpixel((x, y), (200, 150, 120))
+    out = miniface.process_png(img)
+    assert out.size == (128, 128) and out.getpixel((2, 2))[3] == 0 and out.getpixel((64, 64))[3] == 255
+    dds = miniface.make_dds(out)
+    assert len(dds) == 16512 and dds[84:88] == b"DXT5"
+    print("[OK] miniface cut + DXT5")
+
+
 def test_daily_and_callname():
     lp = daily_sources.LivePlayer(name="Test Striker", position="ST", rating=7.8, transfer_value=30_000_000)
     ovr = daily_updater.estimate_ovr(lp, 74)
@@ -226,6 +239,7 @@ def test_real_fl2027_readonly():
 
 if __name__ == "__main__":
     test_ftex_roundtrip()
+    test_miniface()
     test_daily_and_callname()
     test_uniparam_kit_registration()
     test_gui_offscreen()
