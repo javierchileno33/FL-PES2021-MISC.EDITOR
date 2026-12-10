@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.0.17
+- Shared core synced with FL/PES 2021 MEGA EDITOR 0.2.18: `PesDatabase.add_league_to_comp()` (enter every club of a league into a cup, skipping the ones already in it) and `grow_cup_num_teams()` (raise `num_teams`, `CompetitionRegulation.bin` `+11`, of a pure knockout cup to its number of entries). OTPE has no cups screen, so nothing changes in its interface (doc 10).
 ## 0.0.16
 - **New clubs no longer disappear after saving with the other tool** (`PesDatabase.stale_tables()`): when saving, every `pesdb` table already present in the tool's own livecpk folder (`Team`, `PlayerAssignment`, `Tactics`, `TacticsFormation` and the `Competition*` tables) is rewritten from what the editor loaded. Before, saving with MEGA put `PES21EditorAIo` first in `sider.ini` while its old `Team.bin` (from before OTPE created clubs 71581-71596) hid OTPE's, and the game showed `(PT)(C)` and blank crests for those clubs. `Player.bin` is not rewritten (it carries the `EDIT00000000` overlay in memory).
 - Synced with FL/PES 2021 MEGA EDITOR 0.2.17 (doc 10).

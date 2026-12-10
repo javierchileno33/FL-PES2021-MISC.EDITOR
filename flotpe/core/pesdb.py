@@ -1116,6 +1116,47 @@ class PesDatabase:
         self.rebuild_indexes()
         return True
 
+    def grow_cup_num_teams(self, comp_id: int) -> bool:
+        """Raise `num_teams` (`+11`) of a pure knockout cup to its number of entries.
+
+        Only for cups whose regulation rows are all `reg_type 3` (domestic cups such as
+        Copa Chile): their bracket size is `num_teams`, so entries above it would be left
+        out. Never lowers the value, and leaves group-stage cups (UCL, ...) untouched.
+        """
+        comp = self.competitions.get(comp_id)
+        if comp is None or comp.reg_types != {3}:
+            return False
+        count = sum(1 for e in self.comp_entries if e.comp_id == comp_id and e.team_id in self.teams)
+        want = min(255, count)
+        changed = False
+        for r in self._reg_records:
+            if (r[8] | (r[0x910] << 8)) == comp_id and r[9] == 3 and r[11] < want:
+                r[11] = want
+                changed = True
+        if changed:
+            self.dirty_tables.add("CompetitionRegulation")
+        return changed
+
+    def add_league_to_comp(self, league_cid: int, comp_id: int) -> list[int]:
+        """Enter every club of league `league_cid` into cup `comp_id` in one step.
+
+        Clubs already in the cup are skipped (no duplicates) and keep their league.
+        Returns the team IDs that were added.
+        """
+        if league_cid == comp_id or comp_id not in self.competitions:
+            return []
+        existing = {e.team_id for e in self.comp_entries if e.comp_id == comp_id}
+        added: list[int] = []
+        for tid in list(self.comp_teams.get(league_cid, [])):
+            if tid in existing or tid not in self.teams:
+                continue
+            if self.add_team_to_comp(tid, comp_id, remove_from_other_league=False):
+                existing.add(tid)
+                added.append(tid)
+        if added:
+            self.grow_cup_num_teams(comp_id)
+        return added
+
     def remove_team_from_comp(self, team_id: int, comp_id: int) -> bool:
         before = len(self.comp_entries)
         self.comp_entries = [
