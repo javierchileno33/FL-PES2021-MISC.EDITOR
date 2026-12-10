@@ -1167,6 +1167,13 @@ class PesDatabase:
         """Competition ids in the order of their rows in Competition.bin (the in-game list order)."""
         return [cid for cid in self._comp_order if cid in self.competitions]
 
+    def comp_rank(self, comp_id: int) -> int:
+        """Row index of a competition in Competition.bin (in-game list order); unknown ids sort last."""
+        try:
+            return self._comp_order.index(comp_id)
+        except ValueError:
+            return 1 << 30
+
     def move_competition(self, comp_id: int, delta: int | None = None, after_id: int | None = None) -> bool:
         """Move a competition row inside Competition.bin.
 
