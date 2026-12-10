@@ -1426,6 +1426,13 @@ class PesDatabase:
                 return r
         return None
 
+    def comp_reg_id(self, comp_id: int) -> int:
+        """Regulation id (CompetitionRegulation +2) of a competition, or 0 when it has no regulation."""
+        for r in self._reg_records:
+            if (r[8] | (r[0x910] << 8)) == comp_id:
+                return struct.unpack_from("<H", r, 2)[0]
+        return 0
+
     def _comp_id_by_reg_id(self, reg_id: int) -> int | None:
         if not reg_id:
             return None

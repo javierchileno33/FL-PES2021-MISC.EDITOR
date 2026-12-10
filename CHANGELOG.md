@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.0.22
+- Synced with FL/PES 2021 MEGA EDITOR 0.2.24: new shared `core/chaincups.py` (managed `CUPS` line in `fl26chain.lua`, what FL Mod Studio does with `cupall=1`) and `PesDatabase.comp_reg_id()`. OTPE has no cups screen, so nothing visible changes here.
+
 ## 0.0.21
 - **Squads show the in-game Starting XI**: without a readable `EDIT00000000`, squads were reordered with a computed best XI; FL 2027 fields `PlayerAssignment.bin` `order` 0..10, so they now keep that order. Same change as FL/PES 2021 MEGA EDITOR 0.2.23.
 
