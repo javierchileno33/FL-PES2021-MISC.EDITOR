@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.0.18
+- **Flag of new leagues in Select Team now actually loads**: `flflags.lua` (0.2.15 / 0.0.15) stopped with *"attempt to call global 'next' (a nil value)"* and Sider left it *NOT activated*, because Sider's Lua sandbox has no `next()` (nor `pcall()`). It now counts with `pairs()` and declares its own `flflags_VirtualAlloc` (no clash with `fl26comptab`). Tested against a Lua environment with only Sider's globals.
+
 ## 0.0.17
 - Shared core synced with FL/PES 2021 MEGA EDITOR 0.2.18: `PesDatabase.add_league_to_comp()` (enter every club of a league into a cup, skipping the ones already in it) and `grow_cup_num_teams()` (raise `num_teams`, `CompetitionRegulation.bin` `+11`, of a pure knockout cup to its number of entries). OTPE has no cups screen, so nothing changes in its interface (doc 10).
 ## 0.0.16

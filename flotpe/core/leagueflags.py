@@ -293,7 +293,7 @@ local function install(slot_country, named)
   local size = 0x3b + 2 * NSLOTS
   local stub
   for _, pref in ipairs(STUB_AT) do
-    local p = ffi.C.VirtualAlloc(ffi.cast("void*", pref), size, 0x3000, 0x40)  -- PAGE_EXECUTE_READWRITE
+    local p = ffi.C.flflags_VirtualAlloc(ffi.cast("void*", pref), size, 0x3000, 0x40)  -- PAGE_EXECUTE_READWRITE
     if p ~= nil then stub = tonumber(ffi.cast("uint64_t", p)); break end
   end
   if not stub then log("flflags: VirtualAlloc for the stub failed -- no flags"); return end
@@ -310,7 +310,7 @@ local function install(slot_country, named)
   else
     code = code .. hex2bin(SLOT_FN_PROLOGUE) .. "\233" .. back
   end
-  assert(#code == 0x3b, #code)
+  if #code ~= 0x3b then log("flflags: stub size " .. #code .. ", expected 59 -- no flags"); return end
   local tbl = {}
   for sl = 0, NSLOTS - 1 do
     local c = slot_country[sl] or 0xffff
@@ -323,9 +323,13 @@ local function install(slot_country, named)
 end
 
 function m.init(ctx)
-  if next(ID_COUNTRY) == nil then log("flflags: no leagues to flag"); return end
+  -- Sider's Lua sandbox has no next() or pcall() (and no assert() is relied on): only pairs/ipairs/string/math/table
+  local count = 0
+  for _ in pairs(ID_COUNTRY) do count = count + 1 end
+  if count == 0 then log("flflags: no leagues to flag"); return end
   if ffi == nil then log("flflags: global ffi is nil -- set luajit.ext.enabled = 1 in sider.ini"); return end
-  pcall(ffi.cdef, [[ void* VirtualAlloc(void*, size_t, uint32_t, uint32_t); ]])
+  -- own name, so a VirtualAlloc already declared by fl26comptab or another module does not clash
+  ffi.cdef([[ void* flflags_VirtualAlloc(void*, size_t, uint32_t, uint32_t) asm("VirtualAlloc"); ]])
   local base, rows = table_base()
   local slot_of = {}
   for i = 0, rows - 1 do
