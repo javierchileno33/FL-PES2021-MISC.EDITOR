@@ -1,4 +1,4 @@
-"""Daily Updater tab (Qt) for FL: OTPE — League & per-club Auto/Manual loaders + batch updates."""
+"""Daily Updater tab (Qt) for FL: Misc. Editor — League & per-club Auto/Manual loaders + batch updates."""
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen

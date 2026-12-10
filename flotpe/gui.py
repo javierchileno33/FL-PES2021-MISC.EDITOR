@@ -1,4 +1,4 @@
-"""FL: OTPE main window — Off The Pitch Editor for SP Football Life 2027 (and future PES 2021)."""
+"""FL: Misc. Editor main window — Stealer + Daily Updater for SP Football Life 2027 (and future PES 2021)."""
 
 import os
 import sys
@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
 )
 
 from . import APP_NAME, __version__
-from .commentary.commentary_tab import CommentaryTab
 from .core.session import (
     FLSession,
     detect_fl2027_dir,
@@ -30,8 +29,6 @@ from .core.session import (
     save_settings,
 )
 from .daily.daily_tab import DailyTab
-from .faces.faces_tab import FacesTab
-from .kits.kits_tab import KitsTab
 from .stealer.stealer_tab import StealerTab
 
 
@@ -71,17 +68,11 @@ class MainWindow(QMainWindow):
         self.status.setWordWrap(True)
 
         self.stealer_tab = StealerTab(self)
-        self.kits_tab = KitsTab(self)
-        self.faces_tab = FacesTab(self)
         self.daily_tab = DailyTab(self)
-        self.commentary_tab = CommentaryTab(self)
 
         tabs = QTabWidget()
         tabs.addTab(self.stealer_tab, "Stealer")
-        tabs.addTab(self.kits_tab, "Kits")
-        tabs.addTab(self.faces_tab, "Faces")
         tabs.addTab(self.daily_tab, "Daily Updater")
-        tabs.addTab(self.commentary_tab, "Commentary")
 
         root = QWidget()
         v = QVBoxLayout(root)
@@ -130,7 +121,7 @@ class MainWindow(QMainWindow):
             QApplication.setOverrideCursor(Qt.WaitCursor)
             self.set_status(f"Loading SP Football Life 2027 from {gdir}...")
             self.session = FLSession(gdir, edit_path=epath, key_path=kpath)
-            for tab in (self.stealer_tab, self.kits_tab, self.faces_tab, self.daily_tab, self.commentary_tab):
+            for tab in (self.stealer_tab, self.daily_tab):
                 tab.on_session_loaded()
             ef_txt = "EDIT00000000 loaded" if self.session.edit_file else "pesdb only (no EDIT00000000)"
             self.set_status(

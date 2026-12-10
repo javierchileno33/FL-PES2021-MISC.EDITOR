@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0
+- **FL: OTPE is now FL: Misc. Editor**: only the **Stealer** and the **Daily Updater** tabs remain. Faces moved to AI Face Generator (FL-pes-2021-ai-face-generator) and kits will live in a separate Kit Generator. The Commentary tab was removed too.
+- The exe is now `FL.Misc.Editor.<version>.exe`. The data folder (`SiderAddons\livecpk\FLOTPE`), Sider kits folder (`content\kits\FLOTPE`) and settings (`%APPDATA%\FLOTPE`) keep their names, so nothing saved before is lost.
+- Shared `core/` unchanged: still identical to FL/PES 2021 MEGA EDITOR 0.2.24 (doc 10). The Stealer still uses the kit core (`kits.py`, `kitreg.py`, `uniparam.py`) to import kits.
+
 ## 0.0.22
 - Synced with FL/PES 2021 MEGA EDITOR 0.2.24: new shared `core/chaincups.py` (managed `CUPS` line in `fl26chain.lua`, what FL Mod Studio does with `cupall=1`) and `PesDatabase.comp_reg_id()`. OTPE has no cups screen, so nothing visible changes here.
 

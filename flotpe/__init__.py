@@ -1,4 +1,4 @@
-"""FL: OTPE (Off The Pitch Editor) for SP Football Life 2027 (and PES 2021)."""
+"""FL: Misc. Editor (formerly FL: OTPE) — Stealer + Daily Updater for SP Football Life 2027 (and PES 2021)."""
 
-__version__ = "0.0.22"
-APP_NAME = "FL: OTPE"
+__version__ = "0.1.0"
+APP_NAME = "FL: Misc. Editor"

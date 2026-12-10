@@ -1,4 +1,4 @@
-"""Launcher script for FL: OTPE."""
+"""Launcher script for FL: Misc. Editor."""
 
 from flotpe.gui import main
 

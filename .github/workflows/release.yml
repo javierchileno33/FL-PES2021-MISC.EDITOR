@@ -1,4 +1,4 @@
-# Builds FL.OTPE.<version>.exe on Windows and publishes it as a GitHub release.
+# Builds FL.Misc.Editor.<version>.exe on Windows and publishes it as a GitHub release.
 name: Release
 
 on:
@@ -50,9 +50,7 @@ jobs:
           python -m PyInstaller --noconfirm --onefile --windowed
           --icon flotpe/icon.ico
           --add-data "flotpe/icon.png;flotpe"
-          --add-data "flotpe/kits/blender_addon.py;flotpe/kits"
-          --add-data "flotpe/kits/kitmesh.py;flotpe/kits"
-          --name "FL.OTPE.${{ steps.v.outputs.ver }}"
+          --name "FL.Misc.Editor.${{ steps.v.outputs.ver }}"
           run_flotpe.py
 
       - name: Release
@@ -63,5 +61,5 @@ jobs:
         run: |
           python tools/notes.py "${{ steps.v.outputs.ver }}" > notes.md
           python -c "import glob,hashlib; f=glob.glob('dist/*.exe')[0]; print('SHA-256: ' + hashlib.sha256(open(f,'rb').read()).hexdigest())" >> notes.md
-          gh release create "v${{ steps.v.outputs.ver }}" "dist/FL.OTPE.${{ steps.v.outputs.ver }}.exe" \
-            --title "FL: OTPE ${{ steps.v.outputs.ver }}" --notes-file notes.md
+          gh release create "v${{ steps.v.outputs.ver }}" "dist/FL.Misc.Editor.${{ steps.v.outputs.ver }}.exe" \
+            --title "FL: Misc. Editor ${{ steps.v.outputs.ver }}" --notes-file notes.md
