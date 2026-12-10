@@ -1163,6 +1163,44 @@ class PesDatabase:
         self.rebuild_indexes()
         return True
 
+    def competition_order(self) -> list[int]:
+        """Competition ids in the order of their rows in Competition.bin (the in-game list order)."""
+        return [cid for cid in self._comp_order if cid in self.competitions]
+
+    def move_competition(self, comp_id: int, delta: int | None = None, after_id: int | None = None) -> bool:
+        """Move a competition row inside Competition.bin.
+
+        `delta` shifts it by that many rows among the *other leagues* (-1 = one league up, +1 = one league
+        down; cups and other rows in between are skipped). `after_id` instead puts it right after that
+        competition row. Only the row order of Competition.bin changes (ids stay), so no other table is touched.
+        """
+        order = self.competition_order()
+        if comp_id not in order:
+            return False
+        if after_id is not None:
+            if after_id == comp_id or after_id not in order:
+                return False
+            order.remove(comp_id)
+            order.insert(order.index(after_id) + 1, comp_id)
+        elif delta:
+            leagues = [c for c in order if self.competitions[c].is_league]
+            if comp_id not in leagues:
+                return False
+            li = leagues.index(comp_id) + (1 if delta > 0 else -1)
+            if not 0 <= li < len(leagues):
+                return False
+            target = leagues[li]
+            order.remove(comp_id)
+            ti = order.index(target)
+            order.insert(ti + 1 if delta > 0 else ti, comp_id)
+        else:
+            return False
+        if order == self.competition_order():
+            return False
+        self._comp_order = order
+        self.dirty_tables.add("Competition")
+        return True
+
     def sort_league_teams(self, comp_id: int) -> bool:
         entries = [e for e in self.comp_entries if e.comp_id == comp_id and e.team_id in self.teams]
         if len(entries) < 2:
