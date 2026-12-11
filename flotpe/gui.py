@@ -3,8 +3,8 @@
 import os
 import sys
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -33,6 +33,20 @@ from .minifaces.miniface_tab import MinifaceTab
 from .stealer.stealer_tab import StealerTab
 
 
+KOFI_URL = "https://ko-fi.com/javierchileno33"
+
+
+def kofi_button(parent=None) -> QPushButton:
+    """Small Ko-fi support button; opens the page in the default browser."""
+    b = QPushButton("\u2615 Ko-fi", parent)
+    b.setToolTip("Support the author on Ko-fi")
+    b.setCursor(Qt.PointingHandCursor)
+    b.setStyleSheet("QPushButton{background:#ff5e5b;color:white;font-weight:bold;border:none;border-radius:4px;padding:3px 10px;margin:2px}"
+                    "QPushButton:hover{background:#e04643}")
+    b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(KOFI_URL)))
+    return b
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -41,6 +55,7 @@ class MainWindow(QMainWindow):
         if os.path.isfile(icon_p):
             self.setWindowIcon(QIcon(icon_p))
 
+        self.menuBar().setCornerWidget(kofi_button(self), Qt.TopRightCorner)
         self.settings = load_settings()
         self.session: FLSession | None = None
 

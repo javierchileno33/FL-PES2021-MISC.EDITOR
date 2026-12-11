@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.1
+- **Ko-fi button** in the top-right corner of EZ MISC. EDITOR: opens https://ko-fi.com/javierchileno33 in the browser.
+
 ## 0.1.0
 - **FL: Misc. Editor is now EZ MISC. EDITOR** and the version counter restarts at 0.1.0 (last FL: Misc. Editor build was 0.1.1; every entry below is the history before the rename). The exe is `EZ.MISC.EDITOR.<version>.exe` and releases use the tag `ez-v<version>` (old `v0.x` tags are the pre-rename OTPE / Misc. Editor builds). Data folders and settings keep their names (`livecpk\FLOTPE`, `content\kits\FLOTPE`, `%APPDATA%\FLOTPE`), so nothing saved before is lost. No functional changes.
 
