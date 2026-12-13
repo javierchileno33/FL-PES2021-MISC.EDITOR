@@ -55,6 +55,10 @@ class TeamMinifaceTab(QWidget):
         b_web.setToolTip("Search Sofifa, then Wikipedia, for a photo of every player without an image and download it.")
         b_web.clicked.connect(self.find_online)
         top.addWidget(b_web)
+        b_pick = QPushButton("Pick photos (Google Images)")
+        b_pick.setToolTip("Opens a browser on Google Images for each player: click the right photo and it moves to the next one.")
+        b_pick.clicked.connect(self.pick_photos)
+        top.addWidget(b_pick)
         b_prompt = QPushButton("Copy AI prompt")
         b_prompt.setToolTip("Copies a prompt for a chatbot with web search. Its answer is a list '<id> | <image URL>'; "
                             "copy it and press 'Paste AI answer'. No Python, no zip.")
@@ -159,6 +163,20 @@ class TeamMinifaceTab(QWidget):
                 self.rows.append({"pid": a.player_id, "num": a.shirt_num, "names": [p.name, p.shirt_name, *p.names],
                                   "name": p.name, "path": "", "how": ""})
         self.match()
+
+    def pick_photos(self) -> None:
+        lc = self._livecpk()
+        if not lc or not self.rows:
+            return
+        try:
+            from .picker import PickerDialog
+            dlg = PickerDialog(self, self.team.currentText().split("  [")[0], self.rows, os.path.join(lc, "_miniface_web"))
+        except ImportError as exc:
+            QMessageBox.warning(self, "Browser", f"The embedded browser is not available: {exc}")
+            return
+        dlg.exec()
+        self.fill()
+        self.log.setPlainText(f"Picked {dlg.taken} photo(s). Check each row before installing.")
 
     def copy_prompt(self) -> None:
         from PySide6.QtWidgets import QApplication

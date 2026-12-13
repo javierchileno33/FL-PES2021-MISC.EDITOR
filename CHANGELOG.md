@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.8
+- **Pick photos (Google Images)** in Minifaces: an embedded browser opens Google Images for each player ("name team", editable); click the photo that works and the program takes it (the large preview, or the thumbnail if that fails), assigns it and jumps to the next player. *Skip player* leaves him without image, *Finish* ends. Review the rows before installing. The exe is bigger because it now contains the browser engine.
+
 ## 0.1.7
 - **The single-player Minifaces tab is gone**; the team tab (renamed **Minifaces**) replaces it. To do one player, pick his team and untick the rest, or choose his image by hand with a double-click on his row.
 
