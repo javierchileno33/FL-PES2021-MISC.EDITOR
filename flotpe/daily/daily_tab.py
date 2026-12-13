@@ -374,11 +374,11 @@ class DailyTab(QWidget):
         top_bar = QHBoxLayout()
         self.src_cb = QComboBox()
         for label, key in (
-            ("Sofascore (main) + Transfermarkt backup", 4),
+            ("Transfermarkt (browser, main)", 3),
+            ("Transfermarkt (live, no browser)", 1),
+            ("Sofascore (experimental) + Transfermarkt backup", 4),
             ("FotMob (live)", 0),
-            ("Transfermarkt (live)", 1),
             ("AI JSON Prompt / Import", 2),
-            ("Browser (pick the page yourself)", 3),
         ):
             self.src_cb.addItem(label, key)
         self.cb_stats = QCheckBox("Also overwrite abilities of matched FL 2027 players")
@@ -707,12 +707,12 @@ class DailyTab(QWidget):
             elif ds.parse_tm_url(manual):
                 tm_link = manual
         manual_other = bool(manual) and not sf.parse_sofa_url(manual)
-        if (auto or sofa_id) and not manual_other:
+        if auto and not manual_other:
             dlg = BrowserSourceDialog(self, team_name, self._lineup_mode(), sofa_id=sofa_id, tm_link=tm_link,
                                       auto_search=True)
         else:
             link = manual or tm_link or str(saved.get("url") or saved.get("id") or saved.get("fotmob_id") or "")
-            dlg = BrowserSourceDialog(self, team_name, self._lineup_mode(), auto_link=link)
+            dlg = BrowserSourceDialog(self, team_name, self._lineup_mode(), auto_link=link, first_site=1)
         if dlg.exec() != QDialog.Accepted or dlg.squad is None:
             return None
         sid = sf.parse_sofa_url(dlg.used_url)

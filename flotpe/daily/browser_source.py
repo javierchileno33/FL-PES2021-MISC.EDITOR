@@ -47,7 +47,7 @@ def link_to_url(link: str) -> str:
 
 class BrowserSourceDialog(QDialog):
     def __init__(self, parent, club_name: str, lineup_mode: str, auto_link: str = "",
-                 sofa_id: int = 0, tm_link: str = "", auto_search: bool = False):
+                 sofa_id: int = 0, tm_link: str = "", auto_search: bool = False, first_site: int = 0):
         super().__init__(parent)
         from PySide6.QtWebEngineWidgets import QWebEngineView
         self.setWindowTitle(f"Browser source - {club_name}")
@@ -91,7 +91,7 @@ class BrowserSourceDialog(QDialog):
             self.view.setUrl(QUrl(url))
             QTimer.singleShot(300, self.use_page)
         else:
-            self.open_site(0)
+            self.open_site(first_site)
 
     def open_site(self, i: int) -> None:
         text = self.q.text().strip() or "football"

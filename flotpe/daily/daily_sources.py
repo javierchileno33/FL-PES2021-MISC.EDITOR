@@ -1181,6 +1181,8 @@ def fetch_transfermarkt_team(slug, verein_id, use_cache=True, lineup_mode=LINEUP
             if time.time() - os.path.getmtime(cpath) < CACHE_TTL:
                 with open(cpath, encoding="utf-8") as f:
                     cached = json.load(f)
+            if cached is not None and len(cached.get("members") or []) < 14:
+                cached = None  # an earlier bad read must never be reused
         except (OSError, ValueError):
             cached = None
 
@@ -1200,6 +1202,17 @@ def fetch_transfermarkt_team(slug, verein_id, use_cache=True, lineup_mode=LINEUP
         kader_map = _parse_tm_kader(kader_html) if kader_html else {}
         club_name, members, captain, pid_to_name = _parse_tm_stats(stats_html, kader_map)
         modal_form, reports = _parse_tm_fixtures(fix_html) if fix_html else ("", [])
+        if len(members) < 14:
+            dbg = os.path.join(_cache_dir(), "tm_debug_%d.html" % int(verein_id))
+            try:
+                with open(dbg, "w", encoding="utf-8") as f:
+                    f.write("<!-- stats -->\n" + stats_html + "\n<!-- kader -->\n" + kader_html)
+            except OSError:
+                pass
+            raise ValueError(
+                "Transfermarkt page gave only %d player(s) (stats page %d chars, kader %d chars); saved to %s"
+                % (len(members), len(stats_html), len(kader_html), dbg)
+            )
         cached = {
             "club_name": club_name or slug.replace("-", " ").title(),
             "captain": captain,
