@@ -328,11 +328,16 @@ def build_ai_prompt(team_name: str, players: list[tuple[int, str, int, str]]) ->
         "(the address that ends in .png/.jpg/.webp and opens just the picture).\n\n"
         "Players (player_id | name | shirt number | position):\n"
         f"{rows}\n\n"
-        "Answer ONLY with one line per player, in exactly this format and nothing else:\n"
-        "<player_id> | <direct image URL>\n"
-        "Rules: use only URLs you actually saw in search results or pages, never guess or invent a URL; if you find "
-        "no real photo for a player write `<player_id> | NONE`; never mix up players; no explanations, no tables, "
-        "no markdown, no code block."
+        "DELIVERY. A) If you can run code / create files and give me a download link (code interpreter, files, "
+        "agent mode), download each image yourself, convert it to PNG, name it `<player_id>.png`, put them all in "
+        f"one zip called `{team_name}.zip` (files directly inside, no sub-folders) and give me that zip to download; "
+        "list afterwards who is missing.\n"
+        "B) If you cannot create files (most chats), do NOT explain how to do it by hand and do NOT write code: "
+        "answer ONLY with one line per player, in exactly this format and nothing else:\n"
+        "<player_id> | <direct image URL>\n\n"
+        "Rules: use only images/URLs you actually found, never guess or invent a URL; if you find "
+        "no real photo for a player skip him (A) or write `<player_id> | NONE` (B); never mix up players; "
+        "never generate or invent faces; in B no explanations, no tables, no markdown, no code block."
     )
 
 
