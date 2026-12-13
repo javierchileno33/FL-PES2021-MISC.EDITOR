@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.7
+- **The single-player Minifaces tab is gone**; the team tab (renamed **Minifaces**) replaces it. To do one player, pick his team and untick the rest, or choose his image by hand with a double-click on his row.
+
 ## 0.1.6
 - **Copy AI prompt, no Python**: the prompt now asks a chatbot with web search for a plain list `<player_id> | <direct image URL>` (never invented URLs, `NONE` when there is no photo). Copy its answer and press **Paste AI answer**: the program downloads every image itself, fills the table and you review before installing. (Zip/folder loading still works.)
 
