@@ -65,7 +65,7 @@ def test_prompt_zip():
     import os, tempfile, zipfile
     from flotpe.core import miniface
     t = miniface.build_ai_prompt("Colo-Colo", [(63462, "Test Player", 9, "ST")])
-    assert "63462 | Test Player" in t and "63462.png" in t
+    assert '(63462, "Test Player")' in t and "63462.png" in t and "Python" in t
     d = tempfile.mkdtemp()
     zp = os.path.join(d, "a.zip")
     with zipfile.ZipFile(zp, "w") as z:
