@@ -69,6 +69,53 @@ def remove_background(img: Image.Image, tolerance: int = 40, feather: float = 0.
     return Image.fromarray(a, "RGBA")
 
 
+def clean_white(img: Image.Image, tol: int = 30, edge: int = 3) -> Image.Image:
+    """Remove white backdrops and white halos left by the AI cut.
+
+    1. If the photo border is (nearly) white, flood-fill near-white pixels from the border to transparent
+       (so white studio / Google backgrounds that the AI kept disappear).
+    2. Pixels within `edge` px of transparency that are still near-white (halo) are made transparent too.
+    The inside of the face (e.g. white teeth, white shirt far from the edge) is left alone.
+    """
+    a = np.asarray(img.convert("RGBA")).copy()
+    h, w = a.shape[:2]
+    rgb = a[..., :3].astype(np.int32)
+    alpha = a[..., 3].copy()
+    white = (rgb.min(axis=2) >= 255 - tol)
+    # 1) background: flood from every opaque border pixel that is white
+    seen = np.zeros((h, w), bool)
+    dq = deque()
+    for x in range(w):
+        for y in (0, h - 1):
+            if white[y, x] and not seen[y, x]:
+                seen[y, x] = True
+                dq.append((y, x))
+    for y in range(h):
+        for x in (0, w - 1):
+            if white[y, x] and not seen[y, x]:
+                seen[y, x] = True
+                dq.append((y, x))
+    while dq:
+        y, x = dq.popleft()
+        for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+            if 0 <= ny < h and 0 <= nx < w and white[ny, nx] and not seen[ny, nx]:
+                seen[ny, nx] = True
+                dq.append((ny, nx))
+    alpha[seen] = 0
+    # also white pixels that touch background made transparent by the AI (halo): grow transparency over near-white
+    for _ in range(edge):
+        transparent = alpha < 40
+        pad = np.pad(transparent, 1, constant_values=True)
+        near = pad[:-2, 1:-1] | pad[2:, 1:-1] | pad[1:-1, :-2] | pad[1:-1, 2:]
+        halo = near & (rgb.min(axis=2) >= 255 - tol - 12) & (alpha >= 40)
+        if not halo.any():
+            break
+        alpha[halo] = 0
+    m = Image.fromarray(alpha, "L").filter(ImageFilter.GaussianBlur(0.6))
+    a[..., 3] = np.minimum(np.asarray(m), a[..., 3])
+    return Image.fromarray(a, "RGBA")
+
+
 def fit_square(img: Image.Image, size: int = SIZE, margin: float = 0.04) -> Image.Image:
     """Crop to the visible subject, centre it on a transparent square and resize."""
     rgba = img.convert("RGBA")
@@ -161,7 +208,8 @@ def make_dds(img: Image.Image) -> bytes:
     return head + b"\0" * 44 + pf + struct.pack("<IIIII", 0x1000, 0, 0, 0, 0) + data
 
 
-def process_png(path_or_img, tolerance: int = 40, cut: bool = True, crop=None, ai: bool = True) -> Image.Image:
+def process_png(path_or_img, tolerance: int = 40, cut: bool = True, crop=None, ai: bool = True,
+                white: bool = True) -> Image.Image:
     """Photo -> 128x128 RGBA miniface.
 
     crop: optional (left, top, right, bottom) box in image pixels (the manual crop). Then the background is
@@ -185,6 +233,8 @@ def process_png(path_or_img, tolerance: int = 40, cut: bool = True, crop=None, a
                 done = False
         if not done:
             img = remove_background(img, tolerance)
+    if cut and white:
+        img = clean_white(img)
     return fit_square(img)
 
 

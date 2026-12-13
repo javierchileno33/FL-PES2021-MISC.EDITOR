@@ -79,6 +79,21 @@ def test_prompt_zip():
     print("[OK] prompt + zip")
 
 
+def test_white():
+    import numpy as np
+    from flotpe.core import miniface
+    img = Image.new("RGB", (200, 200), (255, 255, 255))
+    for x in range(70, 130):
+        for y in range(40, 160):
+            img.putpixel((x, y), (200, 150, 120))
+    out = miniface.process_png(img, ai=False)
+    a = np.asarray(out)[..., 3]
+    assert a[2, 2] == 0 and a[64, 64] == 255
+    ghost = miniface.clean_white(Image.new("RGBA", (50, 50), (250, 250, 250, 255)))
+    assert np.asarray(ghost)[..., 3].max() == 0
+    print("[OK] white background cleanup")
+
+
 def test_webfaces():
     import tempfile
     from flotpe.core import webfaces
@@ -330,6 +345,7 @@ if __name__ == "__main__":
     test_miniface()
     test_team_miniface()
     test_webfaces()
+    test_white()
     test_prompt_zip()
     test_xi_and_bench()
     test_daily_and_callname()
