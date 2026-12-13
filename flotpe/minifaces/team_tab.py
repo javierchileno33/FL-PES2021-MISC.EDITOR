@@ -49,6 +49,10 @@ class TeamMinifaceTab(QWidget):
         self.team.setMinimumWidth(280)
         self.team.currentIndexChanged.connect(self.load_team)
         top.addWidget(self.team)
+        b_web = QPushButton("Find missing online")
+        b_web.setToolTip("Search Wikipedia for a photo of every player without an image and download it.")
+        b_web.clicked.connect(self.find_online)
+        top.addWidget(b_web)
         b_folder = QPushButton("Choose image folder...")
         b_folder.clicked.connect(self.choose_folder)
         top.addWidget(b_folder)
@@ -160,13 +164,44 @@ class TeamMinifaceTab(QWidget):
             chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
             chk.setCheckState(Qt.Checked if r["path"] else Qt.Unchecked)
             vals = [None, str(r["pid"]), str(r["num"]), r["name"], os.path.basename(r["path"]) or "-",
-                    {"id": "by id", "name": "by name", "manual": "manual"}.get(r["how"], "no image")]
+                    {"id": "by id", "name": "by name", "manual": "manual", "web": "online"}.get(r["how"], "no image")]
             self.table.setItem(i, 0, chk)
             for c in range(1, len(COLS)):
                 self.table.setItem(i, c, QTableWidgetItem(vals[c]))
         n = sum(1 for r in self.rows if r["path"])
         self.main.set_status(f"{n} of {len(self.rows)} players have an image.")
         self.preview()
+
+    def find_online(self) -> None:
+        lc = self._livecpk()
+        if not lc or not self.rows:
+            return
+        from PySide6.QtWidgets import QApplication
+
+        from ..core import webfaces
+        todo = [r for r in self.rows if not r["path"]]
+        if not todo:
+            self.log.setPlainText("Every player already has an image.")
+            return
+        cache = os.path.join(lc, "_miniface_web")
+        self.bar.setVisible(True)
+        self.bar.setRange(0, len(todo))
+        found, notes = 0, []
+        for i, r in enumerate(todo):
+            self.main.set_status(f"Searching online {i + 1}/{len(todo)}: {r['name']}...")
+            path, msg = webfaces.download(r["name"], r["pid"], cache)
+            if path:
+                r["path"], r["how"] = path, "web"
+                found += 1
+            else:
+                notes.append(f"{r['name']}: {msg}")
+            self.bar.setValue(i + 1)
+            QApplication.processEvents()
+        self.bar.setVisible(False)
+        self.fill()
+        self.log.setPlainText(
+            f"Found {found} of {len(todo)} photos online (Wikipedia, free licence). Check each row in the preview "
+            "before installing: untick the ones that look wrong.\n" + "\n".join(notes))
 
     def pick_image(self, row: int, _col: int) -> None:
         f, _ = QFileDialog.getOpenFileName(self, "Image for " + self.rows[row]["name"], self.folder,

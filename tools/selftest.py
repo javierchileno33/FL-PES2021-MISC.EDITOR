@@ -61,6 +61,21 @@ def test_team_miniface(tmp=None):
     print("[OK] team miniface match/batch/undo")
 
 
+def test_webfaces():
+    import tempfile
+    from flotpe.core import webfaces
+    fake = {"query": {"pages": [
+        {"title": "Kylian Mbappé", "index": 1, "extract": "Kylian Mbappé is a French professional footballer",
+         "original": {"source": "https://upload.wikimedia.org/x/Mbappe.jpg"}}]}}
+    assert webfaces.find_image_url("Kylian Mbappe", fetch=lambda l, p: fake) is not None
+    assert webfaces.find_image_url("Zzz Nobody", fetch=lambda l, p: {"query": {"pages": []}}) is None
+    d = tempfile.mkdtemp()
+    path, msg = webfaces.download("Kylian Mbappe", 7, d, find=lambda n: ("https://h/a.jpg", "K"), get=lambda u, t: b"img")
+    assert path and open(path, "rb").read() == b"img"
+    assert webfaces.download("x", 7, d)[1] == "cached"
+    print("[OK] webfaces (mocked)")
+
+
 def test_daily_and_callname():
     lp = daily_sources.LivePlayer(name="Test Striker", position="ST", rating=7.8, transfer_value=30_000_000)
     ovr = daily_updater.estimate_ovr(lp, 74)
@@ -265,6 +280,7 @@ if __name__ == "__main__":
     test_ftex_roundtrip()
     test_miniface()
     test_team_miniface()
+    test_webfaces()
     test_daily_and_callname()
     test_uniparam_kit_registration()
     test_gui_offscreen()
