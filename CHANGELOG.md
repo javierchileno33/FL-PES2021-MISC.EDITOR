@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.10
+- **Better face cut, like MiniFace Maker**: the background is now removed by an AI model (silueta through onnxruntime, 43 MB, downloaded once to `%APPDATA%\\FLOTPE\\models` the first time you install or preview) instead of the old colour flood fill, which is kept as a fallback when the model is not available. New **Crop selected...** button: drag a square over the face (mouse wheel / corner resize) and only that part is cut out. The Pick-photos browser has a *Crop each photo* tick (on) that opens that crop editor after each click. Without a manual crop, the bulk run picks head and shoulders automatically from the AI mask (full-body photos are no longer shrunk to a tiny figure). Untick *Remove background* for photos that are already cut out.
+
 ## 0.1.9
 - **Google: selected player** button in Minifaces: opens the Google Images browser for only the selected row (search text editable), to redo a photo that came out wrong in the bulk run. It replaces that row's image; the player's old file is only touched when you install.
 

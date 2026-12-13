@@ -30,7 +30,7 @@ def test_miniface():
     for x in range(100, 200):
         for y in range(60, 240):
             img.putpixel((x, y), (200, 150, 120))
-    out = miniface.process_png(img)
+    out = miniface.process_png(img, ai=False)
     assert out.size == (128, 128) and out.getpixel((2, 2))[3] == 0 and out.getpixel((64, 64))[3] == 255
     dds = miniface.make_dds(out)
     assert len(dds) == 16512 and dds[84:88] == b"DXT5"

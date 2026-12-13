@@ -161,11 +161,30 @@ def make_dds(img: Image.Image) -> bytes:
     return head + b"\0" * 44 + pf + struct.pack("<IIIII", 0x1000, 0, 0, 0, 0) + data
 
 
-def process_png(path_or_img, tolerance: int = 40, cut: bool = True) -> Image.Image:
+def process_png(path_or_img, tolerance: int = 40, cut: bool = True, crop=None, ai: bool = True) -> Image.Image:
+    """Photo -> 128x128 RGBA miniface.
+
+    crop: optional (left, top, right, bottom) box in image pixels (the manual crop). Then the background is
+    removed with the AI model (flood fill when the model/onnxruntime is unavailable). Without a manual crop
+    the head-and-shoulders area is chosen automatically from the AI mask.
+    """
     img = Image.open(path_or_img) if isinstance(path_or_img, (str, os.PathLike)) else path_or_img
     img = img.convert("RGBA")
-    if cut:
-        img = remove_background(img, tolerance)
+    if crop:
+        img = img.crop(tuple(int(v) for v in crop))
+    if cut and (img.getchannel("A").getextrema()[0] >= 250):  # photo has no transparency yet
+        done = False
+        if ai:
+            try:
+                from . import cutout
+                img = cutout.ai_cut(img)
+                if not crop:
+                    img = img.crop(cutout.auto_head_box(img))
+                done = True
+            except Exception:  # noqa: BLE001 - no onnxruntime / no model / offline
+                done = False
+        if not done:
+            img = remove_background(img, tolerance)
     return fit_square(img)
 
 
@@ -276,7 +295,7 @@ def match_team_images(players: list[tuple[int, list[str]]], files: list[str]) ->
     return res
 
 
-def install_batch(livecpk_dir: str, jobs: list[tuple[int, str]], tolerance: int = 40, cut: bool = True,
+def install_batch(livecpk_dir: str, jobs: list[tuple], tolerance: int = 40, cut: bool = True,
                   progress=None) -> tuple[list[int], list[tuple[int, str, str]], str]:
     """Install many minifaces as one undoable batch. jobs: [(player_id, image_path)].
 
@@ -284,9 +303,11 @@ def install_batch(livecpk_dir: str, jobs: list[tuple[int, str]], tolerance: int 
     """
     batch = time.strftime("%Y%m%d-%H%M%S")
     done, failed = [], []
-    for i, (pid, path) in enumerate(jobs):
+    for i, job in enumerate(jobs):
+        pid, path = job[0], job[1]
+        crop = job[2] if len(job) > 2 else None
         try:
-            install(livecpk_dir, pid, make_dds(process_png(path, tolerance, cut)), batch)
+            install(livecpk_dir, pid, make_dds(process_png(path, tolerance, cut, crop)), batch)
             done.append(pid)
         except Exception as exc:  # noqa: BLE001 - report and continue
             failed.append((pid, path, f"{type(exc).__name__}: {exc}"))

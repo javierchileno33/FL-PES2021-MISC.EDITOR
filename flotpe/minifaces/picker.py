@@ -11,7 +11,7 @@ import os
 import urllib.parse
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
 
 from ..core import webfaces
 
@@ -67,6 +67,10 @@ class PickerDialog(QDialog):
         b_skip.clicked.connect(self.next_player)
         b_done = QPushButton("Finish")
         b_done.clicked.connect(self.accept)
+        self.crop_each = QCheckBox("Crop each photo")
+        self.crop_each.setChecked(True)
+        self.crop_each.setToolTip("After you click a photo, drag the crop square over the face before moving on.")
+        srow.addWidget(self.crop_each)
         for w in (self.q, b_go, b_skip, b_done):
             srow.addWidget(w, 1 if w is self.q else 0)
         v.addLayout(srow)
@@ -107,7 +111,12 @@ class PickerDialog(QDialog):
         except Exception as exc:  # noqa: BLE001
             self.msg.setText(f"Could not take that one ({type(exc).__name__}); click another photo.")
             return
-        r["path"], r["how"] = path, "web"
+        r["path"], r["how"], r["crop"] = path, "web", None
+        if self.crop_each.isChecked():
+            from .cropper import CropDialog
+            dlg = CropDialog(self, path, r["name"])
+            if dlg.exec():
+                r["crop"] = dlg.result_box()
         self.taken += 1
         QTimer.singleShot(150, self.next_player)
 

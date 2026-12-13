@@ -59,6 +59,10 @@ class TeamMinifaceTab(QWidget):
         b_pick.setToolTip("Opens a browser on Google Images for each player: click the right photo and it moves to the next one.")
         b_pick.clicked.connect(self.pick_photos)
         top.addWidget(b_pick)
+        b_crop = QPushButton("Crop selected...")
+        b_crop.setToolTip("Draw the crop square over the face of the selected player; the AI then removes the background.")
+        b_crop.clicked.connect(self.crop_selected)
+        top.addWidget(b_crop)
         b_one_pick = QPushButton("Google: selected player")
         b_one_pick.setToolTip("Search Google Images for just the selected row (to redo one that came out wrong).")
         b_one_pick.clicked.connect(lambda: self.pick_photos(True))
@@ -165,8 +169,20 @@ class TeamMinifaceTab(QWidget):
                 if not p:
                     continue
                 self.rows.append({"pid": a.player_id, "num": a.shirt_num, "names": [p.name, p.shirt_name, *p.names],
-                                  "name": p.name, "path": "", "how": ""})
+                                  "name": p.name, "path": "", "how": "", "crop": None})
         self.match()
+
+    def crop_selected(self) -> None:
+        row = self.table.currentRow()
+        if not (0 <= row < len(self.rows)) or not self.rows[row]["path"]:
+            self.main.set_status("Select a player that has an image first.")
+            return
+        from .cropper import CropDialog
+        r = self.rows[row]
+        dlg = CropDialog(self, r["path"], r["name"], r.get("crop"))
+        if dlg.exec():
+            r["crop"] = dlg.result_box()
+            self.preview()
 
     def pick_photos(self, one: bool = False) -> None:
         lc = self._livecpk()
@@ -277,6 +293,7 @@ class TeamMinifaceTab(QWidget):
             res = miniface.match_team_images([(r["pid"], r["names"]) for r in self.rows], files)
             for r in self.rows:
                 r["path"], r["how"] = res.get(r["pid"], ("", ""))
+                r["crop"] = None
         else:
             for r in self.rows:
                 r["path"], r["how"] = "", ""
@@ -332,7 +349,7 @@ class TeamMinifaceTab(QWidget):
         f, _ = QFileDialog.getOpenFileName(self, "Image for " + self.rows[row]["name"], self.folder,
                                            "Images (*.png *.jpg *.jpeg *.webp)")
         if f:
-            self.rows[row]["path"], self.rows[row]["how"] = f, "manual"
+            self.rows[row]["path"], self.rows[row]["how"], self.rows[row]["crop"] = f, "manual", None
             self.fill()
             self.table.selectRow(row)
 
@@ -364,7 +381,8 @@ class TeamMinifaceTab(QWidget):
             self.pv.clear()
             return
         try:
-            self.pv.setPixmap(_pix(miniface.process_png(self.rows[row]["path"], self.tol.value(), self.cut.isChecked())))
+            self.pv.setPixmap(_pix(miniface.process_png(self.rows[row]["path"], self.tol.value(), self.cut.isChecked(),
+                                                          self.rows[row].get("crop"))))
         except Exception as exc:  # noqa: BLE001
             self.pv.setText(str(exc))
 
@@ -373,7 +391,7 @@ class TeamMinifaceTab(QWidget):
         lc = self._livecpk()
         if not lc:
             return
-        jobs = [(r["pid"], r["path"]) for i, r in enumerate(self.rows)
+        jobs = [(r["pid"], r["path"], r.get("crop")) for i, r in enumerate(self.rows)
                 if r["path"] and self.table.item(i, 0).checkState() == Qt.Checked]
         if not jobs:
             QMessageBox.information(self, "Team minifaces", "No players with an image are ticked.")
