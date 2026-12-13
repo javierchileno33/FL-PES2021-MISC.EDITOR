@@ -8,7 +8,9 @@ from the regen pack folder (doc 19); the tool also writes a manifest so every in
 
 import json
 import os
+import re
 import shutil
+import unicodedata
 import struct
 import time
 from collections import deque
@@ -180,7 +182,7 @@ def _load_manifest(livecpk_dir: str) -> list:
         return []
 
 
-def install(livecpk_dir: str, player_id: int, dds: bytes) -> str:
+def install(livecpk_dir: str, player_id: int, dds: bytes, batch: str | None = None) -> str:
     """Write <livecpk>/common/render/symbol/player/<id>.dds, keeping the previous file for undo."""
     dst_dir = os.path.join(livecpk_dir, REL_DIR)
     os.makedirs(dst_dir, exist_ok=True)
@@ -194,7 +196,7 @@ def install(livecpk_dir: str, player_id: int, dds: bytes) -> str:
         shutil.copy2(dst, backup)
     with open(dst, "wb") as fh:
         fh.write(dds)
-    manifest.append({"player_id": int(player_id), "file": dst, "backup": backup, "time": time.time()})
+    manifest.append({"player_id": int(player_id), "file": dst, "backup": backup, "time": time.time(), "batch": batch})
     with open(_manifest_path(livecpk_dir), "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=1)
     return dst
@@ -213,3 +215,100 @@ def undo_last(livecpk_dir: str) -> str | None:
     with open(_manifest_path(livecpk_dir), "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=1)
     return ent["file"]
+
+
+# ---------------------------------------------------------------- team bulk
+IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def _norm(text: str) -> str:
+    t = unicodedata.normalize("NFKD", text or "")
+    t = "".join(c for c in t if not unicodedata.combining(c)).lower()
+    return re.sub(r"[^a-z0-9]+", "", t)
+
+
+def scan_folder(folder: str) -> list[str]:
+    """All image files in `folder` and its sub-folders."""
+    out = []
+    for root, _dirs, files in os.walk(folder):
+        out += [os.path.join(root, f) for f in sorted(files) if f.lower().endswith(IMG_EXT)]
+    return out
+
+
+def match_team_images(players: list[tuple[int, list[str]]], files: list[str]) -> dict[int, tuple[str, str]]:
+    """Match image files to a team's players.
+
+    players: [(player_id, [name variants])]. Returns {player_id: (path, how)} with how in
+    {"id", "name"}. A file starting with the player id wins (`63462.png`, `63462_messi.png`);
+    otherwise the normalised file name must equal one of the name variants (full name, shirt
+    name) or contain the full name. A file is used for one player only.
+    """
+    by_id: dict[int, str] = {}
+    stems: list[tuple[str, str]] = []
+    for f in files:
+        stem = os.path.splitext(os.path.basename(f))[0]
+        m = re.match(r"^(\d{1,7})(?!\d)", stem)
+        if m:
+            by_id.setdefault(int(m.group(1)), f)
+        stems.append((_norm(stem), f))
+    res: dict[int, tuple[str, str]] = {}
+    used: set[str] = set()
+    for pid, _n in players:
+        if pid in by_id:
+            res[pid] = (by_id[pid], "id")
+            used.add(by_id[pid])
+    for pid, names in players:
+        if pid in res:
+            continue
+        keys = [k for k in (_norm(n) for n in names) if len(k) >= 3]
+        hit = None
+        for k in keys:  # exact match first
+            hit = next((f for s, f in stems if s == k and f not in used), None)
+            if hit:
+                break
+        if not hit and keys:
+            full = keys[0]
+            hit = next((f for s, f in stems if len(s) >= 4 and (full in s or s in full) and f not in used
+                        and not s.isdigit()), None)
+        if hit:
+            res[pid] = (hit, "name")
+            used.add(hit)
+    return res
+
+
+def install_batch(livecpk_dir: str, jobs: list[tuple[int, str]], tolerance: int = 40, cut: bool = True,
+                  progress=None) -> tuple[list[int], list[tuple[int, str, str]], str]:
+    """Install many minifaces as one undoable batch. jobs: [(player_id, image_path)].
+
+    Returns (done_ids, failed [(id, path, error)], batch_id). One bad image never stops the rest.
+    """
+    batch = time.strftime("%Y%m%d-%H%M%S")
+    done, failed = [], []
+    for i, (pid, path) in enumerate(jobs):
+        try:
+            install(livecpk_dir, pid, make_dds(process_png(path, tolerance, cut)), batch)
+            done.append(pid)
+        except Exception as exc:  # noqa: BLE001 - report and continue
+            failed.append((pid, path, f"{type(exc).__name__}: {exc}"))
+        if progress:
+            progress(i + 1, len(jobs))
+    return done, failed, batch
+
+
+def undo_batch(livecpk_dir: str) -> tuple[int, str | None]:
+    """Undo the latest install together with every entry of the same batch. Returns (count, batch)."""
+    manifest = _load_manifest(livecpk_dir)
+    if not manifest:
+        return 0, None
+    batch = manifest[-1].get("batch")
+    n = 0
+    while manifest and (manifest[-1].get("batch") == batch if batch else n == 0):
+        ent = manifest.pop()
+        if ent.get("backup") and os.path.isfile(ent["backup"]):
+            shutil.copy2(ent["backup"], ent["file"])
+        elif os.path.isfile(ent["file"]):
+            os.remove(ent["file"])
+        n += 1
+    with open(_manifest_path(livecpk_dir), "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, indent=1)
+    return n, batch

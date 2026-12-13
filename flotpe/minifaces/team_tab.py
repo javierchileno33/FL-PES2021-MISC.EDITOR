@@ -1,0 +1,225 @@
+"""Team minifaces: pick a team, point at a folder of images, install all of its players' minifaces at once."""
+
+import os
+
+from PIL import Image
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSlider,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..core import miniface
+from .miniface_tab import _pix
+
+COLS = ["Install", "Id", "#", "Player", "Image", "Match"]
+
+
+class TeamMinifaceTab(QWidget):
+    def __init__(self, main):
+        super().__init__()
+        self.main = main
+        self.rows: list[dict] = []  # {pid, names, path, how}
+        self.folder = ""
+        v = QVBoxLayout(self)
+        info = QLabel(
+            "Make the minifaces of a whole team at once. 1) Pick the team. 2) Choose a folder with the player images "
+            "(files named <player id>.png, or by player name; sub-folders are searched). 3) Check the list, fix any row "
+            "with a double-click (choose another image) and press Install. Backgrounds are removed like in the Minifaces "
+            "tab. Everything goes in one batch that 'Undo last batch' reverts (old files are restored)."
+        )
+        info.setWordWrap(True)
+        v.addWidget(info)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Team:"))
+        self.team = QComboBox()
+        self.team.setMinimumWidth(280)
+        self.team.currentIndexChanged.connect(self.load_team)
+        top.addWidget(self.team)
+        b_folder = QPushButton("Choose image folder...")
+        b_folder.clicked.connect(self.choose_folder)
+        top.addWidget(b_folder)
+        self.folder_lbl = QLabel("(no folder)")
+        top.addWidget(self.folder_lbl, 1)
+        v.addLayout(top)
+        opts = QHBoxLayout()
+        self.cut = QCheckBox("Remove background")
+        self.cut.setChecked(True)
+        opts.addWidget(self.cut)
+        opts.addWidget(QLabel("Tolerance:"))
+        self.tol = QSlider(Qt.Horizontal)
+        self.tol.setRange(5, 120)
+        self.tol.setValue(40)
+        self.tol.setMaximumWidth(200)
+        self.tol.valueChanged.connect(lambda *_: self.preview())
+        opts.addWidget(self.tol)
+        opts.addStretch(1)
+        v.addLayout(opts)
+
+        mid = QHBoxLayout()
+        self.table = QTableWidget(0, len(COLS))
+        self.table.setHorizontalHeaderLabels(COLS)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setColumnWidth(3, 200)
+        self.table.setColumnWidth(4, 260)
+        self.table.currentCellChanged.connect(lambda *_: self.preview())
+        self.table.cellDoubleClicked.connect(self.pick_image)
+        mid.addWidget(self.table, 3)
+        self.pv = QLabel()
+        self.pv.setFixedSize(256, 256)
+        self.pv.setAlignment(Qt.AlignCenter)
+        self.pv.setStyleSheet("border:1px solid #666")
+        mid.addWidget(self.pv, 0, Qt.AlignTop)
+        v.addLayout(mid, 1)
+
+        btns = QHBoxLayout()
+        b_inst = QPushButton("Install team minifaces")
+        b_inst.clicked.connect(self.install)
+        b_undo = QPushButton("Undo last batch")
+        b_undo.clicked.connect(self.undo)
+        btns.addWidget(b_inst)
+        btns.addWidget(b_undo)
+        self.bar = QProgressBar()
+        self.bar.setVisible(False)
+        btns.addWidget(self.bar, 1)
+        v.addLayout(btns)
+        self.log = QTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumHeight(120)
+        v.addWidget(self.log)
+
+    # --- session
+    def on_session_loaded(self) -> None:
+        s = self.main.session
+        self.team.blockSignals(True)
+        self.team.clear()
+        if s:
+            for tid in sorted(s.db.teams, key=lambda t: s.db.teams[t].name.lower()):
+                if s.db.team_squads.get(tid):
+                    self.team.addItem(f"{s.db.teams[tid].name}  [{tid}]", tid)
+        self.team.blockSignals(False)
+        self.load_team()
+
+    def _livecpk(self) -> str | None:
+        s = self.main.session
+        if not s:
+            QMessageBox.information(self, "Team minifaces", "Load the game folder first.")
+            return None
+        return s.output_livecpk_dir
+
+    def load_team(self, *_a) -> None:
+        s = self.main.session
+        self.rows = []
+        tid = self.team.currentData()
+        if s and tid is not None:
+            for a in sorted(s.db.team_squads.get(tid, []), key=lambda a: a.order):
+                p = s.db.players.get(a.player_id)
+                if not p:
+                    continue
+                self.rows.append({"pid": a.player_id, "num": a.shirt_num, "names": [p.name, p.shirt_name, *p.names],
+                                  "name": p.name, "path": "", "how": ""})
+        self.match()
+
+    def choose_folder(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "Folder with the team's player images", self.folder)
+        if d:
+            self.folder = d
+            self.folder_lbl.setText(d)
+            self.match()
+
+    def match(self) -> None:
+        if self.folder:
+            files = miniface.scan_folder(self.folder)
+            res = miniface.match_team_images([(r["pid"], r["names"]) for r in self.rows], files)
+            for r in self.rows:
+                r["path"], r["how"] = res.get(r["pid"], ("", ""))
+        else:
+            for r in self.rows:
+                r["path"], r["how"] = "", ""
+        self.fill()
+
+    def fill(self) -> None:
+        self.table.setRowCount(len(self.rows))
+        for i, r in enumerate(self.rows):
+            chk = QTableWidgetItem()
+            chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            chk.setCheckState(Qt.Checked if r["path"] else Qt.Unchecked)
+            vals = [None, str(r["pid"]), str(r["num"]), r["name"], os.path.basename(r["path"]) or "-",
+                    {"id": "by id", "name": "by name", "manual": "manual"}.get(r["how"], "no image")]
+            self.table.setItem(i, 0, chk)
+            for c in range(1, len(COLS)):
+                self.table.setItem(i, c, QTableWidgetItem(vals[c]))
+        n = sum(1 for r in self.rows if r["path"])
+        self.main.set_status(f"{n} of {len(self.rows)} players have an image.")
+        self.preview()
+
+    def pick_image(self, row: int, _col: int) -> None:
+        f, _ = QFileDialog.getOpenFileName(self, "Image for " + self.rows[row]["name"], self.folder,
+                                           "Images (*.png *.jpg *.jpeg *.webp)")
+        if f:
+            self.rows[row]["path"], self.rows[row]["how"] = f, "manual"
+            self.fill()
+            self.table.selectRow(row)
+
+    def preview(self) -> None:
+        row = self.table.currentRow()
+        if row < 0 or row >= len(self.rows) or not self.rows[row]["path"]:
+            self.pv.clear()
+            return
+        try:
+            self.pv.setPixmap(_pix(miniface.process_png(self.rows[row]["path"], self.tol.value(), self.cut.isChecked())))
+        except Exception as exc:  # noqa: BLE001
+            self.pv.setText(str(exc))
+
+    # --- actions
+    def install(self) -> None:
+        lc = self._livecpk()
+        if not lc:
+            return
+        jobs = [(r["pid"], r["path"]) for i, r in enumerate(self.rows)
+                if r["path"] and self.table.item(i, 0).checkState() == Qt.Checked]
+        if not jobs:
+            QMessageBox.information(self, "Team minifaces", "No players with an image are ticked.")
+            return
+        self.bar.setVisible(True)
+        self.bar.setRange(0, len(jobs))
+
+        def prog(i, n):
+            self.bar.setValue(i)
+            self.main.set_status(f"Minifaces {i}/{n}...")
+
+        done, failed, _b = miniface.install_batch(lc, jobs, self.tol.value(), self.cut.isChecked(), prog)
+        self.bar.setVisible(False)
+        names = {r["pid"]: r["name"] for r in self.rows}
+        missing = [r["name"] for r in self.rows if not r["path"]]
+        lines = [f"Installed {len(done)} of {len(jobs)} minifaces."]
+        lines += [f"FAILED {names.get(p, p)} ({p}): {e}" for p, _f, e in failed]
+        if missing:
+            lines.append("No image for: " + ", ".join(missing))
+        lines.append("Restart the game to see them. 'Undo last batch' reverts this run.")
+        self.log.setPlainText("\n".join(lines))
+        self.main.set_status(lines[0])
+
+    def undo(self) -> None:
+        lc = self._livecpk()
+        if not lc:
+            return
+        n, batch = miniface.undo_batch(lc)
+        msg = f"Undone {n} minifaces (batch {batch or 'single'})." if n else "Nothing to undo."
+        self.log.setPlainText(msg)
+        self.main.set_status(msg)

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.2
+- **New "Team minifaces" tab**: pick a team, choose a folder of player images and install the minifaces of the whole squad in one go. Images are matched to players by id (`63462.png`, `63462_name.png`) or by player name (accents/case ignored, sub-folders searched); double-click a row to pick another image by hand, untick rows to skip them. Progress bar, then a summary: how many were installed, which failed (one bad image never stops the rest) and which players had no image. The run is one batch: *Undo last batch* restores every previous file. Same background removal and DXT5 output as the Minifaces tab; the single-player tab is unchanged.
+
 ## 0.1.1
 - **Ko-fi button** in the top-right corner of EZ MISC. EDITOR: opens https://ko-fi.com/javierchileno33 in the browser.
 

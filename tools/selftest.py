@@ -37,6 +37,30 @@ def test_miniface():
     print("[OK] miniface cut + DXT5")
 
 
+def test_team_miniface(tmp=None):
+    import os, tempfile
+    from flotpe.core import miniface
+    d = tempfile.mkdtemp()
+    img = Image.new("RGB", (200, 200), (30, 100, 200))
+    for x in range(70, 130):
+        for y in range(40, 160):
+            img.putpixel((x, y), (200, 150, 120))
+    for n in ("101.png", "Kylian Mbappé.png", "202_x.png"):
+        img.save(os.path.join(d, n))
+    open(os.path.join(d, "bad.png"), "wb").write(b"nope")
+    files = miniface.scan_folder(d)
+    players = [(101, ["A"]), (7, ["Kylian Mbappe", "Mbappe"]), (202, ["Z"]), (9, ["Nobody Here"])]
+    m = miniface.match_team_images(players, files)
+    assert m[101][1] == "id" and m[7][1] == "name" and m[202][1] == "id" and 9 not in m, m
+    lc = tempfile.mkdtemp()
+    jobs = [(p, m[p][0]) for p in (101, 7, 202)] + [(55, os.path.join(d, "bad.png"))]
+    done, failed, _b = miniface.install_batch(lc, jobs)
+    assert sorted(done) == [7, 101, 202] and len(failed) == 1 and failed[0][0] == 55
+    n, _ = miniface.undo_batch(lc)
+    assert n == 3 and not os.path.exists(os.path.join(lc, miniface.REL_DIR, "101.dds"))
+    print("[OK] team miniface match/batch/undo")
+
+
 def test_daily_and_callname():
     lp = daily_sources.LivePlayer(name="Test Striker", position="ST", rating=7.8, transfer_value=30_000_000)
     ovr = daily_updater.estimate_ovr(lp, 74)
@@ -240,6 +264,7 @@ def test_real_fl2027_readonly():
 if __name__ == "__main__":
     test_ftex_roundtrip()
     test_miniface()
+    test_team_miniface()
     test_daily_and_callname()
     test_uniparam_kit_registration()
     test_gui_offscreen()
