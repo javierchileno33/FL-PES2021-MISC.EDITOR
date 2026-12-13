@@ -254,10 +254,11 @@ class StealSource:
                 self._zip_world = ZipWorldAdapter(self.path)
                 db = PesDatabase(self._zip_world)
             elif self.kind == "game":
-                sider = os.path.join(self.path, "SiderAddons")
-                self._gf = GameFiles(self.path, sider if os.path.isdir(sider) else "")
+                from ..core.session import sider_dir_for
+                sider = sider_dir_for(self.path)
+                self._gf = GameFiles(self.path, sider)
                 db = PesDatabase(self._gf)
-                self._kits = KitsManager(self._gf, sider_dir=sider if os.path.isdir(sider) else "")
+                self._kits = KitsManager(self._gf, sider_dir=sider)
             else:
                 db = PesDatabase(self.path)
             # Map team -> primary league name & comp_id

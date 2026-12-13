@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.27
+- **eFootball PES 2021 support (beta).** The game folder can now be a plain PES 2021 (it is recognised by `PES2021.exe`): Sider is looked for next to the exe (no `SiderAddons`) and the output goes to `livecpk\\FLOTPE`, registered in `sider.ini`. New *Use PES 2021* button (finds the Steam install and the newest `EDIT00000000` of `Documents\\KONAMI\\eFootball PES 2021 SEASON UPDATE`); FL 2027 is still detected first. Checked on the real PES 2021 tables (663 teams, 17,782 players). Not yet verified in game: Daily Updater, Stealer, Minifaces. Install Sider with EZ EDITOR 0.1.6+ first.
+
 ## 0.1.26
 - **Warning when the source lists more than 40 players.** The game's squad record holds 40, so the rest cannot be written (Colo-Colo lists 45 on Transfermarkt). The plan now warns and names who is left out (the least used).
 - **New players no longer inherit a commentary name.** Players created from the template copied its `callname_id`, so the commentator could say another player's name; it is now 0 (use the player's own id).

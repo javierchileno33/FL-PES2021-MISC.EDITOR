@@ -53,6 +53,46 @@ def detect_fl2027_dir() -> str:
     return ""
 
 
+def is_pes2021_dir(path: str) -> bool:
+    """Plain eFootball PES 2021: Sider (when installed) sits next to PES2021.exe, there is no SiderAddons."""
+    return bool(path) and os.path.isfile(os.path.join(path, "PES2021.exe"))
+
+
+def sider_dir_for(game_dir: str) -> str:
+    """Sider folder of an install: the game folder for PES 2021, SiderAddons for Football Life ('' if none)."""
+    if not game_dir:
+        return ""
+    if is_pes2021_dir(game_dir):
+        return game_dir
+    p = os.path.join(game_dir, "SiderAddons")
+    return p if os.path.isdir(p) else ""
+
+
+def detect_pes2021_dir() -> str:
+    roots = []
+    for base in (r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"):
+        roots.append(base)
+    for drive in "CDEFG":
+        roots += [f"{drive}:\\SteamLibrary", f"{drive}:\\Steam"]
+    for r in roots:
+        p = os.path.join(r, "steamapps", "common", "eFootball PES 2021")
+        if is_pes2021_dir(p):
+            return p
+    return ""
+
+
+def detect_pes2021_edit() -> str:
+    base = os.path.join(os.path.expanduser("~"), "Documents", "KONAMI", "eFootball PES 2021 SEASON UPDATE")
+    found = []
+    if os.path.isdir(base):
+        for entry in os.listdir(base):
+            f = os.path.join(base, entry, "save", "EDIT00000000")
+            if os.path.isfile(f):
+                found.append(f)
+    found.sort(key=lambda x: os.stat(x).st_mtime, reverse=True)
+    return found[0] if found else ""
+
+
 def detect_fl2027_edit() -> str:
     home = os.path.expanduser("~")
     candidates = [
@@ -159,14 +199,12 @@ class FLSession:
     def __init__(self, game_dir: str, edit_path: str = "", key_path: str = "",
                  sider_dir: str = "", output_livecpk_dir: str = "", cache_dir: str = CACHE_DIR):
         self.game_dir = game_dir
-        self.sider_dir = sider_dir or (
-            os.path.join(game_dir, "SiderAddons")
-            if game_dir and os.path.isdir(os.path.join(game_dir, "SiderAddons"))
-            else ""
-        )
+        self.sider_dir = sider_dir or sider_dir_for(game_dir)
         self.output_livecpk_dir = output_livecpk_dir or (
             os.path.join(self.sider_dir, "livecpk", LIVECPK_ROOT_NAME)
             if self.sider_dir
+            else os.path.join(game_dir, "livecpk", LIVECPK_ROOT_NAME)
+            if is_pes2021_dir(game_dir)
             else os.path.join(game_dir, "SiderAddons", "livecpk", LIVECPK_ROOT_NAME)
         )
         self.edit_path = edit_path

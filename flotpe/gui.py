@@ -24,6 +24,9 @@ from .core.session import (
     FLSession,
     detect_fl2027_dir,
     detect_fl2027_edit,
+    detect_pes2021_dir,
+    detect_pes2021_edit,
+    is_pes2021_dir,
     detect_fl_key,
     load_settings,
     save_settings,
@@ -62,7 +65,9 @@ class MainWindow(QMainWindow):
         top = QGridLayout()
         self.game_field = QLineEdit(readOnly=True, placeholderText="SP Football Life 2027 folder (e.g. D:\\SP Football Life 2027)")
         self.edit_field = QLineEdit(readOnly=True, placeholderText="Optional EDIT00000000 (Documents\\SPGAME\\Football Life\\2027\\save)")
-        b_game = QPushButton("Browse FL...")
+        b_game = QPushButton("Browse game...")
+        b_pes = QPushButton("Use PES 2021")
+        b_pes.clicked.connect(self.use_pes2021)
         b_edit = QPushButton("Open EDIT...")
         b_reload = QPushButton("Load / Reload")
         b_save = QPushButton("Save All")
@@ -71,10 +76,11 @@ class MainWindow(QMainWindow):
         b_reload.clicked.connect(self.reload_session)
         b_save.clicked.connect(self.save_session)
 
-        top.addWidget(QLabel("Football Life 2027 folder"), 0, 0)
+        top.addWidget(QLabel("Game folder (FL 2027 / PES 2021)"), 0, 0)
         top.addWidget(self.game_field, 0, 1)
         top.addWidget(b_game, 0, 2)
         top.addWidget(b_reload, 0, 3)
+        top.addWidget(b_pes, 0, 4)
         top.addWidget(QLabel("Option File (EDIT00000000)"), 1, 0)
         top.addWidget(self.edit_field, 1, 1)
         top.addWidget(b_edit, 1, 2)
@@ -100,8 +106,9 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         self.resize(1320, 800)
 
-        gdir = self.settings.get("game_dir") or detect_fl2027_dir()
-        epath = self.settings.get("edit_path") or detect_fl2027_edit()
+        gdir = self.settings.get("game_dir") or detect_fl2027_dir() or detect_pes2021_dir()
+        epath = self.settings.get("edit_path") or (
+            detect_pes2021_edit() if is_pes2021_dir(gdir) else detect_fl2027_edit())
         if gdir:
             self.game_field.setText(gdir)
         if epath:
@@ -114,12 +121,25 @@ class MainWindow(QMainWindow):
         QApplication.processEvents()
 
     def choose_game_dir(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Select SP Football Life 2027 Folder", self.game_field.text())
+        d = QFileDialog.getExistingDirectory(self, "Select the game folder (SP Football Life 2027 or eFootball PES 2021)", self.game_field.text())
         if d:
             self.game_field.setText(d)
             self.settings["game_dir"] = d
             save_settings(self.settings)
             self.reload_session()
+
+    def use_pes2021(self) -> None:
+        gdir = detect_pes2021_dir()
+        if not gdir:
+            QMessageBox.information(self, "PES 2021", "eFootball PES 2021 was not found in the usual Steam folders. Use Browse game...")
+            return
+        self.game_field.setText(gdir)
+        epath = detect_pes2021_edit()
+        self.edit_field.setText(epath)
+        self.settings["game_dir"] = gdir
+        self.settings["edit_path"] = epath
+        save_settings(self.settings)
+        self.reload_session()
 
     def choose_edit_file(self) -> None:
         f, _ = QFileDialog.getOpenFileName(self, "Select EDIT00000000", self.edit_field.text(), "EDIT00000000 (*)")
@@ -137,13 +157,13 @@ class MainWindow(QMainWindow):
         kpath = detect_fl_key(gdir, epath)
         try:
             QApplication.setOverrideCursor(Qt.WaitCursor)
-            self.set_status(f"Loading SP Football Life 2027 from {gdir}...")
+            self.set_status(f"Loading {'PES 2021' if is_pes2021_dir(gdir) else 'SP Football Life 2027'} from {gdir}...")
             self.session = FLSession(gdir, edit_path=epath, key_path=kpath)
             for tab in (self.stealer_tab, self.daily_tab, self.team_miniface_tab):
                 tab.on_session_loaded()
             ef_txt = "EDIT00000000 loaded" if self.session.edit_file else "pesdb only (no EDIT00000000)"
             self.set_status(
-                f"Loaded FL 2027: {len(self.session.db.teams)} teams, {len(self.session.db.players)} players ({ef_txt})."
+                f"Loaded {'PES 2021' if is_pes2021_dir(gdir) else 'FL 2027'}: {len(self.session.db.teams)} teams, {len(self.session.db.players)} players ({ef_txt})."
             )
         except Exception as exc:
             QMessageBox.critical(self, "Load Error", str(exc))
