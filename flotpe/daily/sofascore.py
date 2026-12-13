@@ -28,7 +28,8 @@ def parse_sofa_url(text):
         return int(m.group(1))
     if "sofascore." not in s.lower():
         return None
-    m = re.search(r"/team/[^/]+/[^/]+/(\d+)", s) or re.search(r"/team/(\d+)", s)
+    # new form: /football/team/<slug>/<id>; old form: /team/football/<slug>/<id>
+    m = re.search(r"/team/(?:football/)?[^/?#]+/(\d+)", s) or re.search(r"/team/(\d+)", s)
     return int(m.group(1)) if m else None
 
 
@@ -48,25 +49,42 @@ def _norm(s):
     return ds.steal.norm(s)
 
 
+LAST_SEARCH_INFO = ""
+
+
 def search_sofascore_team(query):
-    """-> [(team_id, name, country)] best first."""
+    """-> [(team_id, name, country)] best first. LAST_SEARCH_INFO describes what came back (for error messages)."""
+    global LAST_SEARCH_INFO
     q = (query or "").strip()
     if not q:
         return []
-    data = _get("/search/all?q=%s" % urllib.parse.quote(q))
-    out, seen = [], set()
-    for res in data.get("results") or []:
-        ent = res.get("entity") if isinstance(res, dict) else None
-        if not isinstance(ent, dict) or res.get("type") != "team":
+    out, seen, info = [], set(), []
+    for path in ("/search/all?q=%s", "/search/teams?q=%s"):
+        try:
+            data = _get(path % urllib.parse.quote(q))
+        except Exception as exc:  # noqa: BLE001
+            info.append(f"{path.split('?')[0]}: {str(exc)[:80]}")
             continue
-        sport = ((ent.get("sport") or {}).get("slug")) or ((ent.get("tournament") or {}).get("category") or {}).get("sport", {}).get("slug")
-        if sport and sport != "football":
-            continue
-        tid = ent.get("id")
-        if not tid or tid in seen:
-            continue
-        seen.add(tid)
-        out.append((int(tid), str(ent.get("name") or ""), str(((ent.get("country") or {}).get("name")) or "")))
+        res_list = data.get("results") if isinstance(data, dict) else None
+        info.append(f"{path.split('?')[0]}: {len(res_list or [])} results, keys={sorted(data)[:5] if isinstance(data, dict) else type(data).__name__}")
+        for res in res_list or []:
+            ent = res.get("entity") if isinstance(res, dict) and isinstance(res.get("entity"), dict) else res
+            if not isinstance(ent, dict):
+                continue
+            kind = str(res.get("type") or ent.get("type") or "").lower()
+            if kind and kind != "team":
+                continue
+            sport = ((ent.get("sport") or {}).get("slug")) or ""
+            if sport and sport != "football":
+                continue
+            tid = ent.get("id")
+            if not tid or tid in seen or not ent.get("name"):
+                continue
+            seen.add(tid)
+            out.append((int(tid), str(ent.get("name") or ""), str(((ent.get("country") or {}).get("name")) or "")))
+        if out:
+            break
+    LAST_SEARCH_INFO = "; ".join(info) + (f"; names={[o[1] for o in out[:4]]}" if out else "")
     return out
 
 

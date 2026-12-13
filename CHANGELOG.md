@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.18
+- **Sofascore team pages are recognised** in their current address form (`sofascore.com/football/team/<name>/<id>`): *Use this page* said "open a team page" on a real Sofascore team page. The automatic search also tries a second search endpoint and, when it finds no team, the window now says what Sofascore answered (number of results, names) instead of an empty "()".
+
 ## 0.1.17
 - **Sofascore manual fallback.** If the automatic Sofascore read fails (and there is no Transfermarkt backup link), the browser window stays open on Sofascore's search for the club: open its team page and press *Use this page* to take the data from there. When Sofascore refuses the in-page request, the importer now opens the API address itself in the window and reads the JSON the browser shows (a check can be solved by hand), instead of giving up.
 

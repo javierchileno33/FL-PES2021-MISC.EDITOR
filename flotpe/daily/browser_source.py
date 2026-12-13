@@ -225,6 +225,8 @@ class BrowserSourceDialog(QDialog):
                 QApplication.processEvents()
                 try:
                     sid = sf.best_match(self.club, sf.search_sofascore_team(self.club)) or 0
+                    if not sid:
+                        errors.append("no matching team in the search (" + sf.LAST_SEARCH_INFO + ")")
                 except Exception as exc:  # noqa: BLE001
                     errors.append(f"search: {exc}")
             if sid:
@@ -254,7 +256,7 @@ class BrowserSourceDialog(QDialog):
             self.accept()
             return
         self.msg.setText(
-            "Sofascore could not be read automatically (" + "; ".join(errors)[:160]
+            "Sofascore could not be read automatically (" + "; ".join(errors)[:300]
             + "). MANUAL: search the club in this window (Sofascore, Transfermarkt or FotMob), open its team page and "
             "press Use this page; the data is then taken from the browser."
         )
