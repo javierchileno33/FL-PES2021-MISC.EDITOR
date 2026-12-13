@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.3
+- **Copy AI prompt** (Team minifaces): copies a ready-made prompt with the squad (id, name, number, position) for an AI that can browse and create files; it downloads one portrait per player as `<id>.png` and returns one zip. Load it with **Choose folder / zip...** (zips are accepted now) and install: nothing else to arrange.
 - **Every search lets you type the name**: the team selector of Team minifaces and the league selectors of the Stealer are now editable boxes with a "contains" filter (type part of a name). New **Search online for** field in Team minifaces: it fills with the selected player's name, you can correct it (e.g. a nickname) and press Enter to search that exact text.
 
 ## 0.1.2

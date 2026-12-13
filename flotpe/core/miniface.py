@@ -312,3 +312,43 @@ def undo_batch(livecpk_dir: str) -> tuple[int, str | None]:
     with open(_manifest_path(livecpk_dir), "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=1)
     return n, batch
+
+
+def build_ai_prompt(team_name: str, players: list[tuple[int, str, int, str]]) -> str:
+    """Prompt to paste into an AI with web access: it downloads one portrait per player and packs a zip.
+
+    players: [(player_id, full name, shirt number, position)].
+    """
+    lines = "\n".join(f"{pid} | {name} | #{num} | {pos}" for pid, name, num, pos in players)
+    return (
+        f"I need head-and-shoulders portrait photos of every player of {team_name} (current squad), "
+        "to build in-game minifaces.\n\n"
+        "Players (player_id | name | shirt number | position):\n"
+        f"{lines}\n\n"
+        "For each player:\n"
+        "1. Find a clear, front-facing portrait (face and shoulders visible, no sunglasses or hats, no other people). "
+        "Prefer images that already have a transparent background (PNG); otherwise a plain background.\n"
+        "2. Download it and save it as `<player_id>.png` (for example `63462.png`), using ONLY the player_id from the "
+        "first column as the file name. Convert JPG/WEBP to PNG. At least 256x256 pixels.\n"
+        "3. Put all the files in one folder named after the team and compress it as "
+        f"`{team_name}.zip` (files directly inside the folder, no nested folders).\n"
+        "4. Give me the zip. If a player has no suitable photo, skip him and list at the end who is missing "
+        "(player_id and name). Do not invent or generate fake faces and do not mix up players.\n"
+    )
+
+
+def extract_zip(zip_path: str, dest_dir: str) -> str:
+    """Safely extract a zip of images into dest_dir (no path traversal) and return dest_dir."""
+    import zipfile
+    os.makedirs(dest_dir, exist_ok=True)
+    root = os.path.realpath(dest_dir)
+    with zipfile.ZipFile(zip_path) as z:
+        for info in z.infolist():
+            if info.is_dir() or not info.filename.lower().endswith(IMG_EXT):
+                continue
+            target = os.path.realpath(os.path.join(dest_dir, os.path.basename(info.filename)))
+            if not target.startswith(root + os.sep):
+                continue
+            with z.open(info) as src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
+    return dest_dir

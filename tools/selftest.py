@@ -61,6 +61,22 @@ def test_team_miniface(tmp=None):
     print("[OK] team miniface match/batch/undo")
 
 
+def test_prompt_zip():
+    import os, tempfile, zipfile
+    from flotpe.core import miniface
+    t = miniface.build_ai_prompt("Colo-Colo", [(63462, "Test Player", 9, "ST")])
+    assert "63462 | Test Player" in t and "63462.png" in t
+    d = tempfile.mkdtemp()
+    zp = os.path.join(d, "a.zip")
+    with zipfile.ZipFile(zp, "w") as z:
+        z.writestr("Team/101.png", b"x")
+        z.writestr("../evil.png", b"x")
+        z.writestr("readme.txt", b"x")
+    out = miniface.extract_zip(zp, os.path.join(d, "o"))
+    assert os.listdir(out).count("101.png") == 1 and not os.path.exists(os.path.join(d, "evil.png"))
+    print("[OK] prompt + zip")
+
+
 def test_webfaces():
     import tempfile
     from flotpe.core import webfaces
@@ -281,6 +297,7 @@ if __name__ == "__main__":
     test_miniface()
     test_team_miniface()
     test_webfaces()
+    test_prompt_zip()
     test_daily_and_callname()
     test_uniparam_kit_registration()
     test_gui_offscreen()

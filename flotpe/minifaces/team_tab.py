@@ -55,7 +55,12 @@ class TeamMinifaceTab(QWidget):
         b_web.setToolTip("Search Sofifa, then Wikipedia, for a photo of every player without an image and download it.")
         b_web.clicked.connect(self.find_online)
         top.addWidget(b_web)
-        b_folder = QPushButton("Choose image folder...")
+        b_prompt = QPushButton("Copy AI prompt")
+        b_prompt.setToolTip("Copies a prompt for an AI with web access: it downloads the squad's photos as <id>.png "
+                            "in one zip. Then load that zip with 'Choose folder / zip...'.")
+        b_prompt.clicked.connect(self.copy_prompt)
+        top.addWidget(b_prompt)
+        b_folder = QPushButton("Choose folder / zip...")
         b_folder.clicked.connect(self.choose_folder)
         top.addWidget(b_folder)
         self.folder_lbl = QLabel("(no folder)")
@@ -151,8 +156,45 @@ class TeamMinifaceTab(QWidget):
                                   "name": p.name, "path": "", "how": ""})
         self.match()
 
+    def copy_prompt(self) -> None:
+        from PySide6.QtWidgets import QApplication
+        if not self.rows:
+            self.main.set_status("Load the game and pick a team first.")
+            return
+        s = self.main.session
+        plist = []
+        for r in self.rows:
+            p = s.db.players.get(r["pid"])
+            plist.append((r["pid"], r["name"], r["num"], p.pos_str if p else ""))
+        text = miniface.build_ai_prompt(self.team.currentText().split("  [")[0], plist)
+        QApplication.clipboard().setText(text)
+        self.log.setPlainText("Prompt copied. Paste it into an AI that can browse and create files, wait for the zip, "
+                              "then press 'Choose folder / zip...' and select it.")
+        self.main.set_status("AI prompt copied to the clipboard.")
+
     def choose_folder(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Folder with the team's player images", self.folder)
+        box = QMessageBox(self)
+        box.setWindowTitle("Player images")
+        box.setText("Load images from a folder or from a .zip file?")
+        b_dir = box.addButton("Folder", QMessageBox.AcceptRole)
+        b_zip = box.addButton("Zip file", QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        d = ""
+        if clicked is b_zip:
+            z, _ = QFileDialog.getOpenFileName(self, "Zip with the player images", self.folder, "Zip (*.zip)")
+            if z:
+                lc = self._livecpk()
+                if not lc:
+                    return
+                try:
+                    d = miniface.extract_zip(z, os.path.join(lc, "_miniface_zip", os.path.splitext(os.path.basename(z))[0]))
+                except Exception as exc:  # noqa: BLE001
+                    QMessageBox.warning(self, "Zip", str(exc))
+                    return
+        elif clicked is b_dir:
+            d = QFileDialog.getExistingDirectory(self, "Folder with the team's player images", self.folder)
         if d:
             self.folder = d
             self.folder_lbl.setText(d)
