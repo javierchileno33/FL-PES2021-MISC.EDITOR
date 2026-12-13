@@ -140,6 +140,14 @@ class BrowserSourceDialog(QDialog):
 
     # --- Sofascore API through the page (its API answers the browser, not scripts) ---
     def get_json(self, url: str) -> str:
+        """Sofascore API call made by the page. If the in-page request is refused, open the API address itself in the
+        window (the browser shows the JSON) and read it from there; a check shown there can be solved by the user."""
+        try:
+            return self._fetch_in_page(url)
+        except Exception:  # noqa: BLE001
+            return self._read_json_page(url)
+
+    def _fetch_in_page(self, url: str) -> str:
         host = self.view.url().host()
         if not host.endswith("sofascore.com"):
             loop = QEventLoop()
@@ -160,21 +168,44 @@ class BrowserSourceDialog(QDialog):
         end = time.time() + 40
         while time.time() < end:
             self._sleep(300)
-            out = {"v": None}
-            loop = QEventLoop()
-
-            def done(res, out=out, loop=loop):
-                out["v"] = res
-                loop.quit()
-
-            self.view.page().runJavaScript("window.__sfr", done)
-            QTimer.singleShot(3000, loop.quit)
-            loop.exec()
-            if out["v"]:
-                if str(out["v"]).startswith("ERR:"):
-                    raise RuntimeError("Sofascore: " + str(out["v"]))
-                return out["v"]
+            v = self._eval("window.__sfr")
+            if v:
+                if str(v).startswith("ERR:"):
+                    raise RuntimeError("Sofascore: " + str(v))
+                return v
         raise RuntimeError("Sofascore did not answer: " + url)
+
+    def _read_json_page(self, url: str, wait: float = 120.0) -> str:
+        self.msg.setText("Reading the data from the page itself (solve the check in the window if one appears)...")
+        loop = QEventLoop()
+        self.view.loadFinished.connect(loop.quit)
+        QTimer.singleShot(40000, loop.quit)
+        self.view.load(QUrl(url))
+        loop.exec()
+        try:
+            self.view.loadFinished.disconnect(loop.quit)
+        except (TypeError, RuntimeError):
+            pass
+        end = time.time() + wait
+        while time.time() < end:
+            txt = (self._eval("document.body ? document.body.innerText : ''") or "").strip()
+            if txt[:1] in ("{", "["):
+                return txt
+            self._sleep(2000)
+        raise RuntimeError("Sofascore page gave no data: " + url)
+
+    def _eval(self, js: str):
+        out = {"v": None}
+        loop = QEventLoop()
+
+        def done(res):
+            out["v"] = res
+            loop.quit()
+
+        self.view.page().runJavaScript(js, done)
+        QTimer.singleShot(5000, loop.quit)
+        loop.exec()
+        return out["v"]
 
     def _hook(self, u: str) -> str:
         return self.get_json(u) if "api.sofascore.com" in u else self.get_html(u)
@@ -224,9 +255,10 @@ class BrowserSourceDialog(QDialog):
             return
         self.msg.setText(
             "Sofascore could not be read automatically (" + "; ".join(errors)[:160]
-            + "). Open the club's team page on Sofascore or Transfermarkt and press Use this page."
+            + "). MANUAL: search the club in this window (Sofascore, Transfermarkt or FotMob), open its team page and "
+            "press Use this page; the data is then taken from the browser."
         )
-        self.open_site(1)
+        self.open_site(0)
 
     def use_page(self) -> None:
         if self._busy:

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.17
+- **Sofascore manual fallback.** If the automatic Sofascore read fails (and there is no Transfermarkt backup link), the browser window stays open on Sofascore's search for the club: open its team page and press *Use this page* to take the data from there. When Sofascore refuses the in-page request, the importer now opens the API address itself in the window and reads the JSON the browser shows (a check can be solved by hand), instead of giving up.
+
 ## 0.1.16
 - **Daily Updater: Sofascore is now the main source, Transfermarkt the backup.** New default source "Sofascore (main) + Transfermarkt backup": a browser window opens, finds the club on Sofascore by name (no clicks), reads squad, positions, ages, market values, match ratings and the lineups through the page itself (Sofascore answers browsers, not scripts) and closes. *Last XI* = starting XI (initial starters) of the last finished match; *Average of last 5* = most used formation and, slot by slot, the most frequent starter; ratings are averaged from those matches so the OVR estimate varies. If Sofascore fails, the club's saved Transfermarkt link is used; if there is none, the window stays open on Transfermarkt's search so you pick the page and press *Use this page*. The Sofascore id is remembered per club. FotMob, Transfermarkt, AI and the manual "Browser" source stay in the list. Sofascore's JSON was written from its public API format and could not be tested against the live site while building: if a club fails, the window says why.
 
