@@ -906,29 +906,53 @@ class PesDatabase:
             remaining.remove(best)
         return starters + remaining
 
-    def best_eleven_for_formation(self, team_id: int) -> list[AssignmentRecord]:
-        """Squad reordered so 0..10 is the strongest XI for the team's formation, slot by slot.
+    @staticmethod
+    def _line_of(role: int) -> str:
+        """GK / DEF (CB LB RB) / MID (DMF CMF LMF RMF AMF) / FWD (LWF RWF SS CF)."""
+        if role == 0:
+            return "GK"
+        if role in (1, 2, 3):
+            return "DEF"
+        if role in (4, 5, 6, 7, 8):
+            return "MID"
+        return "FWD"
 
-        Without EDIT00000000 (or a freshly regenerated one) FL 2027 fields `PlayerAssignment`
-        `order` 0..10 as the Starting XI, in formation-slot order. The vanilla table is sorted
-        by position (GK, GK, GK, CB, ...), so every team starts with keepers and defenders.
+    def best_eleven_for_formation(self, team_id: int) -> list[AssignmentRecord]:
+        """Squad ordered as: Starting XI by formation slot, then a bench built from the formation, then the rest.
+
+        Without EDIT00000000 FL 2027 fields `PlayerAssignment` `order` 0..10 as the Starting XI, in
+        formation-slot order (the vanilla table is sorted GK, GK, GK, CB, ... so teams started with
+        keepers and defenders).
+
+        XI: every slot takes the best player *for that line* (GK / DEF / MID / FWD); a player from
+        another line is only used when the line has no one left. Bench (order 11..21): the best spare
+        GK, then as many spare defenders / midfielders / forwards as the XI has in each line (4-3-3 ->
+        4 DEF, 3 MID, 3 FWD), each line sorted by position; short lines are filled with the best
+        remaining outfielders. The rest of the squad follows grouped by position.
         """
         squad = sorted(dict.get(self.team_squads, team_id, []), key=lambda a: a.order)
         slots = self.team_formation(team_id, 0)[:11]
         if len(squad) <= len(slots) or len(slots) < 11:
             return squad
 
+        def player(a: AssignmentRecord):
+            return self.players.get(a.player_id) if a.player_id in self.players else None
+
         def fit(a: AssignmentRecord, role: int) -> int:
-            p = self.players.get(a.player_id) if a.player_id in self.players else None
+            p = player(a)
             if p is None:
                 return -1000
             is_gk_slot, is_gk = role == 0, p.reg_pos == 0
             if is_gk_slot != is_gk:
                 return -500
+            grade = p.pos_rating[role] if 0 <= role < len(p.pos_rating) else 0
+            same_line = self._line_of(p.reg_pos) == self._line_of(role)
             if p.reg_pos == role:
                 return p.overall() + 3  # natural position first when ratings are close
-            grade = p.pos_rating[role] if 0 <= role < len(p.pos_rating) else 0
-            return p.overall() - {2: 0, 1: 6}.get(grade, 25)
+            if same_line:
+                return p.overall() - {2: 0, 1: 6}.get(grade, 15)
+            # other line: only when the player is rated for the slot, and far behind line players
+            return p.overall() - {2: 25, 1: 35}.get(grade, 60)
 
         pairs = sorted(
             ((fit(a, s.role), i, j) for i, s in enumerate(slots) for j, a in enumerate(squad)),
@@ -944,7 +968,46 @@ class PesDatabase:
             if len(by_slot) == len(slots):
                 break
         starters = [by_slot[i] for i in range(len(slots))]
-        return starters + [a for j, a in enumerate(squad) if j not in used]
+
+        # --- Bench: 1 GK + (DEF, MID, FWD) counts mirroring the formation ---
+        need = {"DEF": 0, "MID": 0, "FWD": 0}
+        for s in slots:
+            ln = self._line_of(s.role)
+            if ln != "GK":
+                need[ln] += 1
+        spare = [(j, a) for j, a in enumerate(squad) if j not in used]
+
+        def ovr(a: AssignmentRecord) -> int:
+            p = player(a)
+            return p.overall() if p is not None else -1
+
+        def pos_of(a: AssignmentRecord) -> int:
+            p = player(a)
+            return p.reg_pos if p is not None else 99
+
+        def take(line: str, count: int, pool: list) -> list:
+            cand = sorted((x for x in pool if self._line_of(pos_of(x[1])) == line),
+                          key=lambda x: -ovr(x[1]))[:count]
+            for c in cand:
+                pool.remove(c)
+            return cand
+
+        bench: list = []
+        bench += take("GK", 1, spare)
+        got: dict[str, list] = {}
+        for ln in ("DEF", "MID", "FWD"):
+            got[ln] = take(ln, need[ln], spare)
+        missing = sum(need[ln] - len(got[ln]) for ln in need)
+        if missing > 0:  # fill short lines with the best remaining outfielders
+            extra = sorted((x for x in spare if pos_of(x[1]) != 0), key=lambda x: -ovr(x[1]))[:missing]
+            for e in extra:
+                spare.remove(e)
+                got[self._line_of(pos_of(e[1]))].append(e)
+        for ln in ("DEF", "MID", "FWD"):
+            bench += sorted(got[ln], key=lambda x: (pos_of(x[1]), -ovr(x[1])))
+        lines = ("GK", "DEF", "MID", "FWD")
+        rest = sorted(spare, key=lambda x: (lines.index(self._line_of(pos_of(x[1]))), pos_of(x[1]), -ovr(x[1])))
+        return starters + [a for _, a in bench] + [a for _, a in rest]
 
     def fix_starting_elevens(self, team_ids=None) -> int:
         """Write the best XI per formation into PlayerAssignment `order` for every team. Returns teams changed."""
