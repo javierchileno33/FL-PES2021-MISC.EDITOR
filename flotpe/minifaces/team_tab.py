@@ -50,7 +50,7 @@ class TeamMinifaceTab(QWidget):
         self.team.currentIndexChanged.connect(self.load_team)
         top.addWidget(self.team)
         b_web = QPushButton("Find missing online")
-        b_web.setToolTip("Search Wikipedia for a photo of every player without an image and download it.")
+        b_web.setToolTip("Search Sofifa, then Wikipedia, for a photo of every player without an image and download it.")
         b_web.clicked.connect(self.find_online)
         top.addWidget(b_web)
         b_folder = QPushButton("Choose image folder...")
@@ -200,7 +200,7 @@ class TeamMinifaceTab(QWidget):
         self.bar.setVisible(False)
         self.fill()
         self.log.setPlainText(
-            f"Found {found} of {len(todo)} photos online (Wikipedia, free licence). Check each row in the preview "
+            f"Found {found} of {len(todo)} photos online (Sofifa / Wikipedia). Check each row in the preview "
             "before installing: untick the ones that look wrong.\n" + "\n".join(notes))
 
     def pick_image(self, row: int, _col: int) -> None:

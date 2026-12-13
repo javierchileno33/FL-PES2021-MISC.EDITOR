@@ -59,14 +59,42 @@ def find_image_url(name: str, fetch=_api) -> tuple[str, str] | None:
     return None
 
 
-def download(name: str, pid: int, cache_dir: str, find=find_image_url, get=_get) -> tuple[str | None, str]:
+SOFIFA_VERSIONS = ("26", "25", "24", "23")
+
+
+def sofifa_image_url(name: str, get=_get) -> tuple[str, str] | None:
+    """Best effort: sofifa.com keyword search -> first player id -> cdn.sofifa.net portrait (transparent PNG).
+
+    Sofifa may answer 403 to automated clients (Cloudflare); then this returns None and the caller moves on.
+    """
+    try:
+        q = urllib.parse.urlencode({"keyword": name})
+        html = get(f"https://sofifa.com/players?{q}").decode("utf-8", "ignore")
+    except Exception:  # noqa: BLE001
+        return None
+    m = re.search(r'href="/player/(\d+)/([^/"]*)/', html)
+    if not m:
+        return None
+    pid = m.group(1).zfill(6)
+    for ver in SOFIFA_VERSIONS:
+        url = f"https://cdn.sofifa.net/players/{pid[:3]}/{pid[3:]}/{ver}_240.png"
+        try:
+            get(url, 15)
+            return url, f"sofifa {m.group(2)}"
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def download(name: str, pid: int, cache_dir: str, find=None, get=_get) -> tuple[str | None, str]:
     """Download the photo for one player into cache_dir/<pid>.<ext>. Returns (path or None, message)."""
     os.makedirs(cache_dir, exist_ok=True)
     for ext in (".jpg", ".png", ".jpeg", ".webp"):
         cached = os.path.join(cache_dir, f"{pid}{ext}")
         if os.path.isfile(cached):
             return cached, "cached"
-    hit = find(name)
+    # Sofifa first (transparent portraits that suit the minifaces), Wikipedia as the fallback
+    hit = find(name) if find else (sofifa_image_url(name) or find_image_url(name))
     if not hit:
         return None, "no photo found"
     url, title = hit
@@ -78,4 +106,4 @@ def download(name: str, pid: int, cache_dir: str, find=find_image_url, get=_get)
     path = os.path.join(cache_dir, f"{pid}{ext}")
     with open(path, "wb") as fh:
         fh.write(data)
-    return path, f"Wikipedia: {title}"
+    return path, title if title.startswith("sofifa") else f"Wikipedia: {title}"
