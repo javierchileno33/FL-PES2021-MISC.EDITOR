@@ -374,8 +374,8 @@ class DailyTab(QWidget):
         top_bar = QHBoxLayout()
         self.src_cb = QComboBox()
         for label, key in (
-            ("Transfermarkt (browser, main)", 3),
-            ("Transfermarkt (live, no browser)", 1),
+            ("Transfermarkt (main; browser if blocked)", 1),
+            ("Transfermarkt (browser only)", 3),
             ("Sofascore (experimental) + Transfermarkt backup", 4),
             ("FotMob (live)", 0),
             ("AI JSON Prompt / Import", 2),
@@ -726,6 +726,19 @@ class DailyTab(QWidget):
     def _fetch_from_link_or_auto(self, tid: int, team_name: str, mode: int, manual_link: str = "") -> ds.LiveSquad | None:
         if mode in (3, 4):
             return self._browser_fetch(tid, team_name, manual_link, auto=(mode == 4))
+        if mode == 1:
+            # Transfermarkt straight from the program; if the site blocks it (or gives a tiny squad), the browser takes over
+            try:
+                sq = self._fetch_plain(tid, team_name, mode, manual_link)
+                if sq is not None and len(sq.members) < 14:
+                    raise ValueError("only %d players" % len(sq.members))
+                return sq
+            except Exception as exc:  # noqa: BLE001
+                self.win.set_status(f"Transfermarkt blocked or incomplete ({str(exc)[:60]}); opening the browser...")
+                return self._browser_fetch(tid, team_name, manual_link, auto=False)
+        return self._fetch_plain(tid, team_name, mode, manual_link)
+
+    def _fetch_plain(self, tid: int, team_name: str, mode: int, manual_link: str = "") -> ds.LiveSquad | None:
         link = manual_link.strip()
         if not link:
             saved = self._saved_links.get(f"fl:{tid}", {})

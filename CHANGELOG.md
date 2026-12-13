@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.1.20
-- **Transfermarkt is the main Daily Updater source again** (default: "Transfermarkt (browser, main)"): the browser window opens on Transfermarkt's search for the club, you open the club page and press *Use this page*; the link is remembered per club and next time *Auto* goes straight to it. "Transfermarkt (live, no browser)" and the experimental "Sofascore + Transfermarkt backup" stay in the list.
+- **Transfermarkt is the main Daily Updater source again** (default: "Transfermarkt (main; browser if blocked)"): the program reads Transfermarkt directly (tested on Deportes Antofagasta: 32 players, formation and the XI of the last 5 matches); if the site blocks it or returns fewer than 14 players, the browser window opens on Transfermarkt's search: open the club page and press *Use this page* (the link is remembered per club). "Transfermarkt (browser only)" and the experimental "Sofascore + Transfermarkt backup" stay in the list.
 - A Transfermarkt read with fewer than 14 players is no longer cached or used: it fails with the page sizes and saves the page it received to `%LOCALAPPDATA%\FLOTPE\daily\cache\tm_debug_<id>.html` so the parsing can be fixed. An earlier bad 1-player read is ignored.
 
 ## 0.1.19
