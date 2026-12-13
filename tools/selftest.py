@@ -140,6 +140,32 @@ def test_xi_and_bench():
     print("[OK] XI slot order + 1/4/3/3 bench")
 
 
+def test_lineup_positions_nations():
+    from types import SimpleNamespace as NS
+    # pitch rows -> labels (San Luis, Transfermarkt match 5149216 coordinates)
+    of = [("Meza", 63, 28), ("Munoz", 63, 52), ("Duran", 61, 8), ("Avello", 61, 73), ("Torres", 39, 40),
+          ("Alis", 28, 27), ("Catalan", 28, 53), ("Parada", 10, 15), ("Pastenes", 10, 65), ("Pinilla", 3, 40)]
+    lab = dict(zip([o[0] for o in of], daily_sources._pitch_labels(of)))
+    assert lab["Duran"] == "LB" and lab["Avello"] == "RB" and lab["Meza"] == "CB" and lab["Torres"] == "CDM", lab
+    assert lab["Alis"] == "CM" and lab["Catalan"] == "CM" and lab["Parada"] == "LW" and lab["Pinilla"] == "ST", lab
+    row = '<td><img src="x.png" title="Argentina" alt="Argentina" class="flaggenrahmen" /></td>'
+    assert daily_sources._tm_nationality(row) == "Argentina"
+    LP = daily_sources.LivePlayer
+    xi = [LP(name="g", position="GK")] + [LP(name=n, position=p) for n, p in
+          (("a", "RB"), ("b", "CB"), ("c", "CB"), ("d", "LB"), ("e", "CDM"), ("f", "CM"), ("h", "CM"), ("i", "RW"), ("j", "ST"), ("k", "LW"))]
+    order, slots = daily_updater.formation_from_xi(xi)
+    assert [x.name for x in order][:5] == ["g", "b", "c", "d", "a"] and slots[0].role == 0 and slots[-1].role == 12
+    assert all(3 <= sl.depth <= 46 and 0 <= sl.width <= 100 for sl in slots)
+    pl = {i: NS(nation=9) for i in range(20)}
+    pl.update({100 + i: NS(nation=33) for i in range(20)})
+    db = NS(teams={10: NS(name="Argentina"), 200: NS(name="Colo-Colo")},
+            team_squads={10: [NS(player_id=i) for i in range(20)], 200: [NS(player_id=100 + i) for i in range(20)]},
+            players=pl)
+    nations = daily_updater.nation_index(NS(db=db))
+    assert nations["argentina"] == 9 and daily_updater._nat_key("Türkiye") == "turkey"
+    print("[OK] pitch labels, flags, formation from XI, nations from national teams")
+
+
 def test_daily_and_callname():
     lp = daily_sources.LivePlayer(name="Test Striker", position="ST", rating=7.8, transfer_value=30_000_000)
     ovr = daily_updater.estimate_ovr(lp, 74)
@@ -348,6 +374,7 @@ if __name__ == "__main__":
     test_white()
     test_prompt_zip()
     test_xi_and_bench()
+    test_lineup_positions_nations()
     test_daily_and_callname()
     test_uniparam_kit_registration()
     test_gui_offscreen()

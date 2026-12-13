@@ -912,6 +912,16 @@ def _direct_tds(row_html):
     return cells
 
 
+def _tm_nationality(row):
+    """First nationality flag of a Transfermarkt player row (the title may come before or after the class)."""
+    for tag in re.findall(r"<img\b[^>]*>", row):
+        if "flaggenrahmen" in tag:
+            m = re.search(r'\btitle="([^"]+)"', tag)
+            if m:
+                return _html.unescape(m.group(1)).strip()
+    return ""
+
+
 def _parse_tm_kader(page):
     """Parse `/kader/verein/<id>/plus/1` -> {norm_name: {height, foot, value, captain, shirt, age, nat, pos, name, pid}}."""
     out = {}
@@ -928,8 +938,7 @@ def _parse_tm_kader(page):
         # Position sits in second <tr> of inline-table
         pos_m = re.findall(r'<table[^>]*class="[^"]*inline-table[^"]*"[^>]*>.*?<tr[^>]*>.*?</tr>.*?<tr[^>]*>(.*?)</tr>', row, flags=re.S)
         pos = _tm_map_pos(_strip_tags(pos_m[0])) if pos_m else "CM"
-        nat_m = re.search(r'<img[^>]*class="[^"]*flaggenrahmen[^"]*"[^>]*title="([^"]+)"', row)
-        nat = _html.unescape(nat_m.group(1)).strip() if nat_m else ""
+        nat = _tm_nationality(row)
         tds = _direct_tds(row)
         shirt = _tm_int(_strip_tags(tds[0])) if tds else 0
         if not 1 <= shirt <= 99:
@@ -990,8 +999,7 @@ def _parse_tm_stats(page, kader_map):
 
         pos_m = re.findall(r'<table[^>]*class="[^"]*inline-table[^"]*"[^>]*>.*?<tr[^>]*>.*?</tr>.*?<tr[^>]*>(.*?)</tr>', row, flags=re.S)
         pos = _tm_map_pos(_strip_tags(pos_m[0])) if pos_m else "CM"
-        nat_m = re.search(r'<img[^>]*class="[^"]*flaggenrahmen[^"]*"[^>]*title="([^"]+)"', row)
-        nat = _html.unescape(nat_m.group(1)).strip() if nat_m else ""
+        nat = _tm_nationality(row)
         tds = _direct_tds(row)
         shirt = _tm_int(_strip_tags(tds[0])) if tds else 0
         if not 1 <= shirt <= 99:
@@ -1136,6 +1144,12 @@ def _pitch_labels(outfield):
             tpl = {1: ["ST"], 2: ["LW", "RW"], 3: ["LW", "ST", "RW"], 4: ["LW", "ST", "ST", "RW"]}.get(n, ["ST"] * n)
         for k, i in enumerate(row):
             labels[i] = tpl[k] if k < len(tpl) else "CM"
+    # Wide players already in the front line: a pair behind them are central midfielders, not wide ones
+    if any(lab in ("LW", "RW") for lab in labels):
+        for row in rows:
+            if len(row) == 2 and [labels[i] for i in row] == ["LM", "RM"]:
+                for i in row:
+                    labels[i] = "CM"
     return labels
 
 

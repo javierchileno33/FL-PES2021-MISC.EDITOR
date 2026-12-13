@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.24
+- **The team plays the formation it really used.** When the XI comes from a real lineup (Transfermarkt match report or FotMob), the club's formation in the game (all 3 tactic variants, and the Game Plan of EDIT00000000) is rewritten with the positions those 11 played: e.g. San Luis de Quillota 4-3-3 = Peranic; Durán LB, Meza CB, Muñoz CB, Avello RB; Torres DMF; Muñoz Alister CMF, Catalán CMF; Parada LWF, Pinilla CF, Pastenes RWF. Before, the real XI was squeezed into whatever formation the club had in the game. Without a real lineup the old behaviour (fit into the game formation) stays.
+- **Transfermarkt pitch reading:** a pair of midfielders behind a front line that already has wingers are central midfielders (CMF), not LMF/RMF.
+- **Nationalities are written.** Before, the Daily Updater never wrote nationality, and players created from a template kept the template's (Facundo Juárez showed as Afghan). Now every updated player gets the nationality the source gives, using the game's own nation ids learned from its national teams (the id shared by the Argentina squad is "Argentina", etc.). Countries the game has no national team for are listed as a warning and left unchanged. Transfermarkt nationalities were empty because the flag's title comes before its class in the page: fixed (San Luis 43/43, Antofagasta 32/32).
+
 ## 0.1.23
 - **Transfermarkt XI positions follow the pitch.** The starting XI of each match report is now placed by where each player stands: players are grouped by row and ordered left to right, so a back four reads LB, CB, CB, RB and the front three LW, ST, RW. Before, the depth bands put Meza (left back on the pitch) as a centre back and the wingers in the wrong place (San Luis de Quillota, match 5149216). The match-lineup cache was renamed so old labels are not reused.
 

@@ -5,7 +5,7 @@ import re
 import unicodedata
 import zlib
 
-from ..core.pesdb import ABIL_BITS, POS_BITS, POS_NAMES, AssignmentRecord, PlayerRecord
+from ..core.pesdb import ABIL_BITS, POS_BITS, POS_NAMES, AssignmentRecord, FormationSlot, PlayerRecord
 from ..core.session import FLSession
 from .daily_sources import LivePlayer, LiveSquad
 
@@ -99,6 +99,54 @@ def synth_fl27_abilities(pos_idx: int, ovr: int) -> list[int]:
 
 MIN_SQUAD = 14  # never replace a squad with fewer players than this
 
+# Country names as the sources write them -> the name the game's national team uses
+_NAT_ALIASES = {
+    "usa": "united states", "united states of america": "united states", "korea republic": "south korea",
+    "republic of korea": "south korea", "korea south": "south korea", "cote d ivoire": "ivory coast",
+    "turkiye": "turkey", "czechia": "czech republic", "bosnia herzegovina": "bosnia and herzegovina",
+    "dr congo": "congo dr", "democratic republic of the congo": "congo dr", "ir iran": "iran",
+    "china pr": "china", "north macedonia": "macedonia", "cape verde islands": "cape verde",
+    "the gambia": "gambia", "curacao": "curacao", "holland": "netherlands",
+}
+
+
+def _nat_key(name: str) -> str:
+    n = _norm(name)
+    return _NAT_ALIASES.get(n, n)
+
+
+def nation_index(session) -> dict[str, int]:
+    """Country name -> the game's nation id, learned from the game's own national teams.
+
+    A national team's squad shares one nation id, so for every team whose players (15+) almost all have the same
+    nation, that id is filed under the team's name ("Argentina" -> id). Cached on the session.
+    """
+    cached = getattr(session, "_daily_nations", None)
+    if cached is not None:
+        return cached
+    db = session.db
+    out: dict[str, int] = {}
+    for tid, squad in db.team_squads.items():
+        team = db.teams.get(tid)
+        if team is None or len(squad) < 15:
+            continue
+        counts: dict[int, int] = {}
+        for a in squad:
+            p = db.players.get(a.player_id)
+            if p is not None:
+                counts[p.nation] = counts.get(p.nation, 0) + 1
+        if not counts:
+            continue
+        nid, n = max(counts.items(), key=lambda kv: kv[1])
+        if n >= 0.9 * len(squad):
+            key = _nat_key(team.name)
+            # national teams (low ids) win over a club that happens to be all one country
+            if key not in out or tid < 100:
+                out[key] = nid
+    session._daily_nations = out
+    return out
+
+
 # Bench the game uses for Daily Updater squads: 1 GK + 4 DEF + 3 MID + 3 FWD (11 subs).
 BENCH_SHAPE = (("GK", 1), ("DEF", 4), ("MID", 3), ("FWD", 3))
 
@@ -176,6 +224,33 @@ def auto_xi(pool: list[LivePlayer], slot_roles: list[int], need: int, has_gk: bo
     return picked
 
 
+# (depth 3..46 from own goal, width 0..100 from the left) per role, as the game's TacticsFormation stores them
+_ROLE_PLACE = {
+    0: (5, None), 1: (12, None), 2: (14, 12), 3: (14, 88), 4: (20, None), 5: (26, None), 6: (30, 12), 7: (30, 88),
+    8: (34, None), 9: (38, 15), 10: (38, 85), 11: (40, None), 12: (44, None),
+}
+_SPREAD = {1: [50], 2: [36, 64], 3: [28, 50, 72], 4: [20, 40, 60, 80], 5: [14, 32, 50, 68, 86]}
+
+
+def formation_from_xi(starters: list[LivePlayer]):
+    """Formation slots from the positions the 11 actually played -> (xi in slot order, [FormationSlot])."""
+    by_role: dict[int, list[LivePlayer]] = {}
+    for lp in starters:
+        by_role.setdefault(_live_pos(lp), []).append(lp)
+    placed = []
+    for role, lps in by_role.items():
+        depth, width = _ROLE_PLACE.get(role, (26, None))
+        widths = [width] * len(lps) if width is not None else _SPREAD.get(len(lps), [50] * len(lps))
+        if width is not None and len(lps) > 1:  # two LBs etc.: nudge so they do not overlap
+            widths = [max(5, min(95, width + (k - (len(lps) - 1) / 2) * 10)) for k in range(len(lps))]
+        for lp, w in zip(lps, widths):
+            placed.append((depth, int(w), role, lp))
+    placed.sort(key=lambda t: (t[0], t[1]))
+    xi = [t[3] for t in placed]
+    slots = [FormationSlot(i, t[2], t[0], t[1]) for i, t in enumerate(placed)]
+    return xi, slots
+
+
 def _sub_rank(lp: LivePlayer):
     return (-(lp.starts + lp.bench_apps), -lp.rating, -lp.transfer_value, -lp.minutes, lp.name.lower())
 
@@ -224,6 +299,7 @@ class DailyPlan:
     formation: str
     rows: list[DailyRow] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    formation_slots: list | None = None  # written to the team's tactics when the XI came from a real lineup
 
 
 def _fuzzy_member(sn: str, members: list, seen: set[str]):
@@ -296,6 +372,7 @@ def build_daily_plan(
     ordered_live: list[tuple[LivePlayer, bool]] = []
     seen_live: set[str] = set()
     unmatched_xi: list[str] = []
+    placed_from_lineup = 0
     for sn in starters_norm[:11]:
         lp = by_live_norm.get(sn)
         if lp is None or _norm(lp.name) in seen_live:
@@ -305,6 +382,7 @@ def build_daily_plan(
         if lp is not None and _norm(lp.name) not in seen_live:
             if sn in xi_pos:
                 lp = replace(lp, position=xi_pos[sn])
+                placed_from_lineup += 1
             ordered_live.append((lp, True))
             seen_live.add(_norm(lp.name))
     rest = [lp for lp in members if _norm(lp.name) not in seen_live]
@@ -325,11 +403,16 @@ def build_daily_plan(
     # Game order: XI in formation-slot order, then a balanced bench, then the rest of the squad.
     starters_list = [item for item in ordered_live if item[1]]
     others = [item[0] for item in ordered_live if not item[1]]
-    try:
-        slot_roles = [sl.role for sl in session.team_formation(team_id, 0)[:11]]
-    except Exception:
-        slot_roles = []
-    xi_sorted = arrange_xi([lp for lp, _ in starters_list], slot_roles)
+    formation_slots = None
+    if placed_from_lineup >= 10 and len(starters_list) == 11:
+        # Real lineup with positions: the team's formation becomes the one actually played
+        xi_sorted, formation_slots = formation_from_xi([lp for lp, _ in starters_list])
+    else:
+        try:
+            slot_roles = [sl.role for sl in session.team_formation(team_id, 0)[:11]]
+        except Exception:
+            slot_roles = []
+        xi_sorted = arrange_xi([lp for lp, _ in starters_list], slot_roles)
     bench, reserves = pick_bench(others)
     ordered_live = [(lp, True) for lp in xi_sorted] + [(lp, False) for lp in bench + reserves]
 
@@ -341,6 +424,7 @@ def build_daily_plan(
         team_name=team.name,
         source_name=live_squad.source,
         formation=live_squad.formation or "4-3-3",
+        formation_slots=formation_slots,
     )
     if unmatched_xi:
         plan.warnings.append(
@@ -433,6 +517,9 @@ def apply_daily_plan(
 
     new_squad: list[AssignmentRecord] = []
     matched = reused = created = 0
+    nations = nation_index(session)
+    no_nation: set[str] = set()
+    nat_fixed = 0
 
     for idx, row in enumerate(plan.rows):
         pid = row.target_pid
@@ -473,6 +560,17 @@ def apply_daily_plan(
             prec.abilities = synth_fl27_abilities(row.pos_idx, row.est_ovr)
             session.mark_player_modified(pid)
 
+        # Nationality from the source, always (players created earlier kept the template's, e.g. Afghanistan)
+        nat = _nat_key(row.live.nationality)
+        if nat:
+            nid = nations.get(nat)
+            if nid is None:
+                no_nation.add(row.live.nationality)
+            elif prec.nation != nid:
+                prec.nation = nid
+                session.mark_player_modified(pid)
+                nat_fixed += 1
+
         # Remove from previous club (never national teams id < 100)
         for other_tid, other_sq in list(db.team_squads.items()):
             if other_tid == tid or other_tid < 100:
@@ -495,10 +593,21 @@ def apply_daily_plan(
     db.assignments = [a for sq in db.team_squads.values() for a in sq]
     session.mark_squad_modified(tid)
 
+    formation_note = ""
+    if plan.formation_slots:
+        for variant in range(3):
+            session.update_formation(tid, variant, plan.formation_slots)
+        formation_note = f" Formation set to {plan.formation} as played."
+
     log = [
         f"Updated {plan.team_name} ({tid}) from {plan.source_name} ({plan.formation}): "
         f"{len(new_squad)} players ({matched} matched, {reused} reused, {created} new)."
+        + formation_note
+        + (f" Nationality set for {nat_fixed} player(s)." if nat_fixed else "")
     ]
+    if no_nation:
+        log.append("[WARN] Countries not found in the game's national teams (nationality left as it was): "
+                   + ", ".join(sorted(no_nation)))
     if save_now:
         saved = session.save()
         log.append(f"Saved {len(saved)} file(s).")
