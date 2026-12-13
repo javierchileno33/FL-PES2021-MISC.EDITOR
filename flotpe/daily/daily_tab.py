@@ -375,10 +375,6 @@ class DailyTab(QWidget):
         self.src_cb = QComboBox()
         for label, key in (
             ("Transfermarkt (main) > FotMob (backup) > browser", 1),
-            ("Transfermarkt (browser only)", 3),
-            ("Sofascore (experimental) + Transfermarkt backup", 4),
-            ("FotMob (live)", 0),
-            ("AI JSON Prompt / Import", 2),
         ):
             self.src_cb.addItem(label, key)
         self.cb_stats = QCheckBox("Also overwrite abilities of matched FL 2027 players")

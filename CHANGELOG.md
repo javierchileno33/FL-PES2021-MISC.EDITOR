@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.21
+- **Default Auto Source** now lists only "Transfermarkt (main) > FotMob (backup) > browser"; the other entries (FotMob alone, browser only, Sofascore, AI import) were removed from the selector.
+
 ## 0.1.20
 - **Sources chosen after testing 8 Primera B clubs (squads, formation, last XI, last 5 matches):** default is now **Transfermarkt (main) > FotMob (backup) > browser window**. Transfermarkt gives complete squads, ages, values and a lineup for the last match; FotMob works too (squad, positions, per-match lineups). If Transfermarkt fails or returns fewer than 14 players the program tries FotMob by itself, and only then opens the browser window (open the club page and press *Use this page*; link remembered per club). The preview label says when the backup was used. "Transfermarkt (browser only)", "FotMob (live)" and the experimental "Sofascore + Transfermarkt backup" stay in the list (Sofascore refuses non-browser access).
 - **FotMob fixes found while testing:** the club search failed for official names ("Deportes Antofagasta" -> FotMob calls it "Antofagasta"): prefixes like Deportes/Club/Deportivo are now dropped and the city qualifier tried; *Last XI* failed when FotMob had no lineup for the very latest match: it now walks back to the most recent match that has one (and the 5-match average always gets 5 matches when they exist).
