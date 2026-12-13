@@ -315,25 +315,35 @@ def undo_batch(livecpk_dir: str) -> tuple[int, str | None]:
 
 
 def build_ai_prompt(team_name: str, players: list[tuple[int, str, int, str]]) -> str:
-    """Prompt to paste into an AI with web access: it downloads one portrait per player and packs a zip.
+    """Prompt for ANY chatbot (with or without web/file tools).
 
-    players: [(player_id, full name, shirt number, position)].
+    Chat AIs usually cannot browse, download or create zips, so the prompt asks for a complete Python
+    script (the player list is embedded as data) that the user runs on the PC; an AI that can create
+    files may simply deliver the zip. players: [(player_id, full name, shirt number, position)].
     """
-    lines = "\n".join(f"{pid} | {name} | #{num} | {pos}" for pid, name, num, pos in players)
+    rows = "\n".join(f'    ({pid}, "{name}"),  # #{num} {pos}' for pid, name, num, pos in players)
     return (
-        f"I need head-and-shoulders portrait photos of every player of {team_name} (current squad), "
-        "to build in-game minifaces.\n\n"
-        "Players (player_id | name | shirt number | position):\n"
-        f"{lines}\n\n"
-        "For each player:\n"
-        "1. Find a clear, front-facing portrait (face and shoulders visible, no sunglasses or hats, no other people). "
-        "Prefer images that already have a transparent background (PNG); otherwise a plain background.\n"
-        "2. Download it and save it as `<player_id>.png` (for example `63462.png`), using ONLY the player_id from the "
-        "first column as the file name. Convert JPG/WEBP to PNG. At least 256x256 pixels.\n"
-        "3. Put all the files in one folder named after the team and compress it as "
-        f"`{team_name}.zip` (files directly inside the folder, no nested folders).\n"
-        "4. Give me the zip. If a player has no suitable photo, skip him and list at the end who is missing "
-        "(player_id and name). Do not invent or generate fake faces and do not mix up players.\n"
+        f"I need head-and-shoulders portraits of every player of {team_name} (current squad) as `<player_id>.png` "
+        "files inside ONE zip, for a football game mod.\n\n"
+        "FIRST: if you can browse the web AND create/send files, do it yourself and give me the zip. "
+        "If you cannot (most chat AIs cannot), do NOT apologise or explain how to do it by hand: write ONE complete, "
+        "ready-to-run Python 3 script instead (libraries: requests, beautifulsoup4, Pillow) that I run on my PC.\n\n"
+        "Player list (player_id is the ONLY thing used for file names; do NOT invent URLs or ids, look the players up "
+        "by NAME at run time):\n"
+        "PLAYERS = [\n" + rows + "\n]\n\n"
+        "The script must:\n"
+        "1. For each player, search by name + the team name and find a portrait, trying sources in this order and "
+        "falling back automatically: (a) sofifa.com player search -> portrait from cdn.sofifa.net (transparent PNG), "
+        "(b) transfermarkt (search page -> profile -> header image), (c) Wikipedia/Wikimedia API lead image. "
+        "Check the page really is that footballer (name and team) before accepting the image.\n"
+        "2. Use a normal browser User-Agent, a 1-2 second pause between requests, timeouts and retries; one failure "
+        "must never stop the script.\n"
+        "3. Convert whatever is downloaded to PNG with Pillow, at least 256x256, keep transparency if it has any, "
+        "and save it as `<player_id>.png` in a folder named "
+        f"`{team_name}` (files directly inside, no sub-folders).\n"
+        f"4. At the end create `{team_name}.zip` from that folder and print a summary: how many were saved, and the "
+        "list of players (id and name) with no photo and why.\n"
+        "Show only the script plus one line on how to run it. Never generate or invent faces."
     )
 
 
