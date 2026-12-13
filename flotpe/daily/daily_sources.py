@@ -1104,9 +1104,44 @@ def _tm_pos_from_coords(top_pct, left_pct):
     return "ST"
 
 
+def _pitch_labels(outfield):
+    """Label the 10 outfield starters from where they stand on the pitch (Transfermarkt top%/left%).
+
+    Players are grouped in rows by depth (top%), then within each row ordered left to right, so a row of four
+    gives LB, CB, CB, RB whatever the exact coordinates are. outfield: [(name, top, left)] -> [label] in the same order.
+    """
+    idx = list(range(len(outfield)))
+    idx.sort(key=lambda i: -outfield[i][1])
+    rows, cur = [], []
+    for i in idx:
+        if cur and abs(outfield[cur[-1]][1] - outfield[i][1]) > 6:
+            rows.append(cur)
+            cur = []
+        cur.append(i)
+    if cur:
+        rows.append(cur)
+    labels = [""] * len(outfield)
+    for row in rows:
+        row.sort(key=lambda i: outfield[i][2])
+        n = len(row)
+        top = outfield[row[0]][1]
+        if top >= 50:  # defence
+            tpl = {1: ["CB"], 2: ["CB", "CB"], 3: ["CB", "CB", "CB"], 4: ["LB", "CB", "CB", "RB"],
+                   5: ["LB", "CB", "CB", "CB", "RB"]}.get(n, ["CB"] * n)
+        elif top >= 30:  # midfield
+            tpl = {1: ["CDM"], 2: ["LM", "RM"], 3: ["CM", "CDM", "CM"], 4: ["LM", "CM", "CM", "RM"]}.get(n, ["CM"] * n)
+        elif top >= 20:  # attacking midfield / second line
+            tpl = {1: ["CAM"], 2: ["LM", "RM"], 3: ["LM", "CAM", "RM"]}.get(n, ["CAM"] * n)
+        else:  # front line
+            tpl = {1: ["ST"], 2: ["LW", "RW"], 3: ["LW", "ST", "RW"], 4: ["LW", "ST", "ST", "RW"]}.get(n, ["ST"] * n)
+        for k, i in enumerate(row):
+            labels[i] = tpl[k] if k < len(tpl) else "CM"
+    return labels
+
+
 def _fetch_tm_match_lineup(match_id, path, verein_id, pid_to_name, use_cache=True):
     """Fetch & cache a Transfermarkt match report lineup for `verein_id` -> {formation, starters, captain, subs}."""
-    cpath = os.path.join(_cache_dir(), "tm_match_%s_%d.json" % (str(match_id), int(verein_id)))
+    cpath = os.path.join(_cache_dir(), "tm_match2_%s_%d.json" % (str(match_id), int(verein_id)))
     if use_cache and os.path.isfile(cpath):
         try:
             if time.time() - os.path.getmtime(cpath) < 7 * 24 * 3600:
@@ -1154,8 +1189,7 @@ def _fetch_tm_match_lineup(match_id, path, verein_id, pid_to_name, use_cache=Tru
             continue
         pid = int(pm.group(1))
         name = pid_to_name.get(pid) or _strip_tags(pm.group(2))
-        pos = _tm_pos_from_coords(top_v, left_v)
-        starters.append((name, pos, top_v))
+        starters.append((name, _tm_pos_from_coords(top_v, left_v), top_v, left_v))
 
     # Fallback if container regex missed markup variations
     if len(starters) < 11:
@@ -1163,13 +1197,16 @@ def _fetch_tm_match_lineup(match_id, path, verein_id, pid_to_name, use_cache=Tru
         for pm in re.finditer(r'<span class="formation-number-name"[^>]*>\s*<a[^>]*href="[^"]*/profil/spieler/(\d+)[^"]*"[^>]*>(.*?)</a>', pitch_chunk, flags=re.S):
             pid = int(pm.group(1))
             name = pid_to_name.get(pid) or _strip_tags(pm.group(2))
-            starters.append((name, "GK" if not starters else "CM", 80.0 if not starters else 50.0))
+            starters.append((name, "GK" if not starters else "CM", 80.0 if not starters else 50.0, 50.0))
 
     if len(starters) < 11:
         return None
     # Sort deepest first so GK is index 0
     starters.sort(key=lambda x: x[2], reverse=True)
-    clean_starters = [(nm, "GK" if i == 0 else p) for i, (nm, p, _) in enumerate(starters[:11])]
+    starters = starters[:11]
+    outfield = starters[1:]
+    labels = _pitch_labels([(nm, top, left) for nm, _, top, left in outfield])
+    clean_starters = [(starters[0][0], "GK")] + [(nm, lab) for (nm, _, _, _), lab in zip(outfield, labels)]
 
     # Subs sit after `bench-table`
     subs = []

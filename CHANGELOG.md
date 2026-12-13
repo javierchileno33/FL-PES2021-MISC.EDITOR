@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.23
+- **Transfermarkt XI positions follow the pitch.** The starting XI of each match report is now placed by where each player stands: players are grouped by row and ordered left to right, so a back four reads LB, CB, CB, RB and the front three LW, ST, RW. Before, the depth bands put Meza (left back on the pitch) as a centre back and the wingers in the wrong place (San Luis de Quillota, match 5149216). The match-lineup cache was renamed so old labels are not reused.
+
 ## 0.1.22
 - **FotMob: the keeper is no longer guessed from the list order.** FotMob does not always list the goalkeeper first, so for San Luis de Quillota the striker Yerald Pinilla (listed first) appeared as the goalkeeper. The player FotMob flags as GK is now put first; the "first one is the keeper" rule only applies if none is flagged. Affects *Last XI* and the 5-match average when FotMob is the source (Transfermarkt was already right).
 
