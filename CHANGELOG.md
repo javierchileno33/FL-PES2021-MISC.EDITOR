@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.9
+- **Google: selected player** button in Minifaces: opens the Google Images browser for only the selected row (search text editable), to redo a photo that came out wrong in the bulk run. It replaces that row's image; the player's old file is only touched when you install.
+
 ## 0.1.8
 - **Pick photos (Google Images)** in Minifaces: an embedded browser opens Google Images for each player ("name team", editable); click the photo that works and the program takes it (the large preview, or the thumbnail if that fails), assigns it and jumps to the next player. *Skip player* leaves him without image, *Finish* ends. Review the rows before installing. The exe is bigger because it now contains the browser engine.
 

@@ -42,13 +42,13 @@ _JS = r"""
 
 
 class PickerDialog(QDialog):
-    def __init__(self, parent, team_name: str, rows: list[dict], cache_dir: str):
+    def __init__(self, parent, team_name: str, rows: list[dict], cache_dir: str, only: dict | None = None):
         super().__init__(parent)
         from PySide6.QtWebEngineWidgets import QWebEngineView
         self.setWindowTitle("Pick photos - Google Images")
         self.resize(1100, 760)
         self.rows, self.cache, self.team = rows, cache_dir, team_name
-        self.todo = [r for r in rows if not r["path"]] or list(rows)
+        self.todo = [only] if only else ([r for r in rows if not r["path"]] or list(rows))
         self.i = -1
         self.taken = 0
         v = QVBoxLayout(self)

@@ -59,6 +59,10 @@ class TeamMinifaceTab(QWidget):
         b_pick.setToolTip("Opens a browser on Google Images for each player: click the right photo and it moves to the next one.")
         b_pick.clicked.connect(self.pick_photos)
         top.addWidget(b_pick)
+        b_one_pick = QPushButton("Google: selected player")
+        b_one_pick.setToolTip("Search Google Images for just the selected row (to redo one that came out wrong).")
+        b_one_pick.clicked.connect(lambda: self.pick_photos(True))
+        top.addWidget(b_one_pick)
         b_prompt = QPushButton("Copy AI prompt")
         b_prompt.setToolTip("Copies a prompt for a chatbot with web search. Its answer is a list '<id> | <image URL>'; "
                             "copy it and press 'Paste AI answer'. No Python, no zip.")
@@ -164,18 +168,25 @@ class TeamMinifaceTab(QWidget):
                                   "name": p.name, "path": "", "how": ""})
         self.match()
 
-    def pick_photos(self) -> None:
+    def pick_photos(self, one: bool = False) -> None:
         lc = self._livecpk()
         if not lc or not self.rows:
             return
+        row = self.table.currentRow()
+        if one and not (0 <= row < len(self.rows)):
+            self.main.set_status("Select a player row first.")
+            return
         try:
             from .picker import PickerDialog
-            dlg = PickerDialog(self, self.team.currentText().split("  [")[0], self.rows, os.path.join(lc, "_miniface_web"))
+            dlg = PickerDialog(self, self.team.currentText().split("  [")[0], self.rows, os.path.join(lc, "_miniface_web"),
+                                only=self.rows[row] if one else None)
         except ImportError as exc:
             QMessageBox.warning(self, "Browser", f"The embedded browser is not available: {exc}")
             return
         dlg.exec()
         self.fill()
+        if one:
+            self.table.selectRow(row)
         self.log.setPlainText(f"Picked {dlg.taken} photo(s). Check each row before installing.")
 
     def copy_prompt(self) -> None:
