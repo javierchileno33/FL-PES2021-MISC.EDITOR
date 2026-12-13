@@ -565,11 +565,14 @@ def fetch_fotmob_team(fotmob_id, use_cache=True, lineup_mode=LINEUP_LAST):
             pass
 
     sq = parse_fotmob_team(data, fotmob_id)
-    if is_avg_mode(lineup_mode):
+    avg = is_avg_mode(lineup_mode)
+    # "Last XI" normally comes straight from the team page; many lower leagues have no lastLineupStats,
+    # then the most recent finished match's lineup is read instead (same pipeline, 1 match).
+    if avg or len(sq.starting_xi) < 11:
         all_fx = ((data.get("fixtures") or {}).get("allFixtures") or {}).get("fixtures") or []
         finished = [m for m in all_fx if isinstance(m, dict) and (m.get("status") or {}).get("finished")]
         match_lineups = []
-        for m in finished[-LINEUP_MATCHES:]:
+        for m in finished[-(LINEUP_MATCHES if avg else 1):]:
             mid = m.get("id")
             purl = m.get("pageUrl")
             if not mid or not purl:
@@ -592,9 +595,9 @@ def fetch_fotmob_team(fotmob_id, use_cache=True, lineup_mode=LINEUP_LAST):
                 nk = steal.norm(mem.name)
                 mem.starts = starts_map.get(nk, 0)
                 mem.bench_apps = bench_map.get(nk, 0)
-            sq.source = "FotMob (Avg %d matches)" % len(match_lineups)
+            sq.source = ("FotMob (Avg %d matches)" % len(match_lineups)) if avg else "FotMob (Last XI)"
         else:
-            sq.source = "FotMob (Last XI)"
+            sq.source = "FotMob (Last XI)" if sq.starting_xi else "FotMob (no lineup found)"
     else:
         sq.source = "FotMob (Last XI)"
     return sq

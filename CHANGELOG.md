@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.5
+- **Daily Updater XI fixes (seen on Primera B clubs).** *Last XI* gave 3 keepers + 8 defenders when FotMob's team page had no last lineup (common outside the top leagues): it now reads the lineup of the most recent finished match, and if there is none at all it builds a balanced XI for the team's formation (1 GK + best fits by recent starts/rating/value). *Average of last 5* put 2 LB, 5 CMF and no RB/CB pair because players were placed by their squad position: each starter now keeps the position he actually played in the lineup slot (RB, CB, CB, LB, ...).
+
 ## 0.1.4
 - **Daily Updater applies the best XI and a balanced bench at once.** New *Apply instantly after download* option (on by default): loading a club with Auto/Manual writes it to the game immediately (files are backed up as before; untick to only preview). The Starting XI is the real lineup placed in the game's formation-slot order (the game fields `order` 0..10 by slot, so it no longer starts with keepers/defenders). The bench is 11 subs ordered by position: **1 GK, 4 DEF, 3 MID, 3 FWD**, picking in each line the players most involved in recent matchdays (starts + bench appearances, then rating, then market value); a short line is filled with the best remaining outfielders. The rest of the squad follows by position.
 - **Play with: Last XI / Average of last 5 matches** selector. *Last XI* = lineup and formation of the most recent match. *Average* = the most used formation of the last 5 finished matches and, slot by slot, the player who started there most often (ties go to the most recent starter). The preview shows the source (e.g. "FotMob (Avg 5 matches)"). Replaces the old fixed 6-match average.

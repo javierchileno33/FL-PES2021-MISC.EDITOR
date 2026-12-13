@@ -112,6 +112,13 @@ def test_xi_and_bench():
     assert bench[0].name == "G2" and len(res) == len(others) - 11
     short, _ = daily_updater.pick_bench([LP(name="G", position="GK")] + [LP(name=f"M{i}", position="CM") for i in range(12)])
     assert len(short) == 11 and sum(1 for b in short if b.position == "GK") == 1
+    pool = ([LP(name=f"G{i}", position="GK") for i in range(3)] + [LP(name=f"C{i}", position="CB") for i in range(8)]
+            + [LP(name=f"L{i}", position="LB") for i in range(2)] + [LP(name=f"R{i}", position="RB") for i in range(2)]
+            + [LP(name=f"M{i}", position="CM") for i in range(6)] + [LP(name=f"W{i}", position="RW") for i in range(2)]
+            + [LP(name=f"F{i}", position="ST") for i in range(3)])
+    got = daily_updater.auto_xi(pool, [0, 3, 1, 1, 2, 5, 5, 5, 10, 12, 9], 11)
+    kinds = [daily_updater._line(daily_updater._live_pos(x)) for x in got]
+    assert len(got) == 11 and kinds.count("GK") == 1 and kinds.count("DEF") == 4 and kinds.count("MID") == 3 and kinds.count("FWD") == 3, kinds
     assert daily_sources.is_avg_mode("avg") and not daily_sources.is_avg_mode("last")
     print("[OK] XI slot order + 1/4/3/3 bench")
 

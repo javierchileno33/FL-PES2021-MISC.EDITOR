@@ -1,6 +1,6 @@
 """FL 2027 Daily Updater engine: maps LiveSquad (FotMob/Transfermarkt/AI) natively to FL 2027 pesdb & EDIT00000000."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import re
 import unicodedata
 
@@ -139,6 +139,32 @@ def arrange_xi(starters: list[LivePlayer], slot_roles: list[int]) -> list[LivePl
     return [by_slot[i] for i in range(11)]
 
 
+def auto_xi(pool: list[LivePlayer], slot_roles: list[int], need: int, has_gk: bool = False) -> list[LivePlayer]:
+    """Pick `need` players for the open XI places: exactly one GK overall, outfield by formation fit then form."""
+    ranked = sorted(pool, key=_sub_rank)
+    picked: list[LivePlayer] = []
+    if not has_gk and need:
+        gk = next((lp for lp in ranked if _live_pos(lp) == 0), None)
+        if gk is not None:
+            picked.append(gk)
+    outfield = [lp for lp in ranked if _live_pos(lp) != 0 and lp not in picked]
+    roles = [r for r in slot_roles if r != 0] or [1, 1, 2, 3, 5, 5, 4, 9, 10, 12]
+    for role in roles:
+        if len(picked) >= need:
+            break
+        cand = [lp for lp in outfield if lp not in picked]
+        if not cand:
+            break
+        best = min(cand, key=lambda lp: (_slot_cost(role, _live_pos(lp)), outfield.index(lp)))
+        picked.append(best)
+    for lp in outfield:
+        if len(picked) >= need:
+            break
+        if lp not in picked:
+            picked.append(lp)
+    return picked
+
+
 def _sub_rank(lp: LivePlayer):
     return (-(lp.starts + lp.bench_apps), -lp.rating, -lp.transfer_value, -lp.minutes, lp.name.lower())
 
@@ -223,6 +249,12 @@ def build_daily_plan(
         _norm(s[0] if isinstance(s, (tuple, list)) and s else str(s))
         for s in raw_xi
     ]
+    # Position the player actually played in that lineup (formation slot), when the source gives one
+    xi_pos = {
+        _norm(s[0]): str(s[1]).upper()
+        for s in raw_xi
+        if isinstance(s, (tuple, list)) and len(s) > 1 and str(s[1]).upper() in _POS_CODE_TO_IDX
+    }
     by_live_norm = {_norm(lp.name): lp for lp in members}
     ordered_live: list[tuple[LivePlayer, bool]] = []
     seen_live: set[str] = set()
@@ -233,13 +265,24 @@ def build_daily_plan(
             st = sn.split()[-1] if sn else ""
             lp = next((x for x in members if _surname(x.name) == st and _norm(x.name) not in seen_live), None)
         if lp is not None and _norm(lp.name) not in seen_live:
+            if sn in xi_pos:
+                lp = replace(lp, position=xi_pos[sn])
             ordered_live.append((lp, True))
             seen_live.add(_norm(lp.name))
     rest = [lp for lp in members if _norm(lp.name) not in seen_live]
+    if len(ordered_live) < 11:
+        # No (complete) lineup from the source: build a balanced XI for the team's formation
+        # (1 GK + best-fitting outfielders by recent starts, rating and value), never 3 keepers + defenders.
+        try:
+            roles = [sl.role for sl in session.team_formation(team_id, 0)[:11]]
+        except Exception:
+            roles = []
+        for lp in auto_xi(rest, roles, 11 - len(ordered_live), has_gk=any(p[0].position.upper() == "GK" for p in ordered_live)):
+            ordered_live.append((lp, True))
+            rest.remove(lp)
     rest.sort(key=lambda x: (-x.starts, -x.bench_apps, -x.rating, _POS_CODE_TO_IDX.get(x.position.upper(), 5)))
     for lp in rest:
-        is_st = len(ordered_live) < 11
-        ordered_live.append((lp, is_st))
+        ordered_live.append((lp, False))
 
     # Game order: XI in formation-slot order, then a balanced bench, then the rest of the squad.
     starters_list = [item for item in ordered_live if item[1]]
