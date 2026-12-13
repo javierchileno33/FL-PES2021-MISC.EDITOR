@@ -373,7 +373,14 @@ class DailyTab(QWidget):
         # Top source bar
         top_bar = QHBoxLayout()
         self.src_cb = QComboBox()
-        self.src_cb.addItems(["FotMob (live)", "Transfermarkt (live)", "AI JSON Prompt / Import", "Browser (FotMob / Transfermarkt / more)"])
+        for label, key in (
+            ("Sofascore (main) + Transfermarkt backup", 4),
+            ("FotMob (live)", 0),
+            ("Transfermarkt (live)", 1),
+            ("AI JSON Prompt / Import", 2),
+            ("Browser (pick the page yourself)", 3),
+        ):
+            self.src_cb.addItem(label, key)
         self.cb_stats = QCheckBox("Also overwrite abilities of matched FL 2027 players")
         top_bar.addWidget(QLabel("Default Auto Source:"))
         top_bar.addWidget(self.src_cb)
@@ -677,25 +684,48 @@ class DailyTab(QWidget):
         self._populating = False
         self._update_checked_ui()
 
+    def _mode(self) -> int:
+        return int(self.src_cb.currentData())
+
     def _lineup_mode(self) -> str:
         return self.lineup_cb.currentData() or ds.LINEUP_LAST
 
-    def _browser_fetch(self, tid: int, team_name: str, manual_link: str = "") -> ds.LiveSquad | None:
+    def _browser_fetch(self, tid: int, team_name: str, manual_link: str = "", auto: bool = False) -> ds.LiveSquad | None:
         from .browser_source import BrowserSourceDialog
+        from . import sofascore as sf
         saved = self._saved_links.get(f"fl:{tid}", {})
+        sofa = self._saved_links.get(f"sofa:{tid}", {})
+        tm_link = ""
         if saved.get("source") == "transfermarkt" and saved.get("slug") and saved.get("id"):
-            auto = "tm:%s:%s" % (saved["slug"], saved["id"])
+            tm_link = "tm:%s:%s" % (saved["slug"], saved["id"])
+        manual = manual_link.strip()
+        sofa_id = int(sofa.get("id") or 0)
+        if manual:
+            sid = sf.parse_sofa_url(manual)
+            if sid:
+                sofa_id = sid
+            elif ds.parse_tm_url(manual):
+                tm_link = manual
+        manual_other = bool(manual) and not sf.parse_sofa_url(manual)
+        if (auto or sofa_id) and not manual_other:
+            dlg = BrowserSourceDialog(self, team_name, self._lineup_mode(), sofa_id=sofa_id, tm_link=tm_link,
+                                      auto_search=True)
         else:
-            auto = manual_link.strip() or str(saved.get("url") or saved.get("id") or saved.get("fotmob_id") or "")
-        dlg = BrowserSourceDialog(self, team_name, self._lineup_mode(), auto_link=auto)
+            link = manual or tm_link or str(saved.get("url") or saved.get("id") or saved.get("fotmob_id") or "")
+            dlg = BrowserSourceDialog(self, team_name, self._lineup_mode(), auto_link=link)
         if dlg.exec() != QDialog.Accepted or dlg.squad is None:
             return None
-        self._save_manual_link(tid, team_name, dlg.used_url)
+        sid = sf.parse_sofa_url(dlg.used_url)
+        if sid:
+            ds.save_link(f"sofa:{tid}", sid, team_name, source="sofascore")
+            self._saved_links = ds.load_links()
+        else:
+            self._save_manual_link(tid, team_name, dlg.used_url)
         return dlg.squad
 
     def _fetch_from_link_or_auto(self, tid: int, team_name: str, mode: int, manual_link: str = "") -> ds.LiveSquad | None:
-        if mode == 3:
-            return self._browser_fetch(tid, team_name, manual_link)
+        if mode in (3, 4):
+            return self._browser_fetch(tid, team_name, manual_link, auto=(mode == 4))
         link = manual_link.strip()
         if not link:
             saved = self._saved_links.get(f"fl:{tid}", {})
@@ -737,7 +767,7 @@ class DailyTab(QWidget):
         if not sess or tid not in sess.db.teams:
             return
         team = sess.db.teams[tid]
-        mode = self.src_cb.currentIndex()
+        mode = self._mode()
         try:
             self.win.set_status(f"Auto-loading {team.name}...")
             QApplication.processEvents()
@@ -781,7 +811,7 @@ class DailyTab(QWidget):
                 self._save_manual_link(tid, team.name, link)
             self.win.set_status(f"Loading {team.name} from manual link...")
             QApplication.processEvents()
-            sq = self._fetch_from_link_or_auto(tid, team.name, self.src_cb.currentIndex(), manual_link=link)
+            sq = self._fetch_from_link_or_auto(tid, team.name, self._mode(), manual_link=link)
             if sq is None:
                 QMessageBox.warning(self, "Manual Link", "Could not parse a valid FotMob or Transfermarkt link.")
                 return
@@ -889,7 +919,7 @@ class DailyTab(QWidget):
         sess = self.win.session
         if not sess or not tids:
             return
-        mode = self.src_cb.currentIndex()
+        mode = self._mode()
         ai_map: dict[str, ds.LiveSquad] = {}
         if mode == 2 and not manual_links:
             names = [sess.db.teams[tid].name for tid in tids]
