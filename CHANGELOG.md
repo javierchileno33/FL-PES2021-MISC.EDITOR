@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.13
+- **Minifaces are listed in squad order**: new *Role* column and row shading separate the starting XI (green), the bench (yellow) and the rest of the squad. The Google picker and the AI prompt go through the players in that same order, so the starters come first.
+
 ## 0.1.12
 - **Daily Updater no longer shows every player as 67.** Players already in FL 2027 now show their real OVR (Est. OVR column and the pitch's XI OVR). For new/reused players without a FotMob rating or market value (typical in lower leagues) the estimate now varies around the team average by playing time, goals+assists and age, plus a small stable per-name offset, instead of the same number for everyone.
 - **White backgrounds**: after the AI cut, a cleanup removes white backdrops the model kept (flood from the photo border over near-white pixels) and the white halo around the person's edge. Teeth and white shirts inside the figure are untouched. Always applied together with *Remove background*.

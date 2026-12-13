@@ -27,7 +27,8 @@ from ..core import miniface
 from ..searchable import make_searchable
 from .miniface_tab import _pix
 
-COLS = ["Install", "Id", "#", "Player", "Image", "Match"]
+COLS = ["Install", "Role", "Id", "#", "Player", "Image", "Match"]
+ROLE_BG = {"XI": "#1f4d2b", "Bench": "#4d4a1f", "Reserve": None}
 
 
 class TeamMinifaceTab(QWidget):
@@ -112,8 +113,8 @@ class TeamMinifaceTab(QWidget):
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.setColumnWidth(3, 200)
-        self.table.setColumnWidth(4, 260)
+        self.table.setColumnWidth(4, 200)
+        self.table.setColumnWidth(5, 260)
         self.table.currentCellChanged.connect(lambda *_: self.preview())
         self.table.cellDoubleClicked.connect(self.pick_image)
         mid.addWidget(self.table, 3)
@@ -164,11 +165,11 @@ class TeamMinifaceTab(QWidget):
         self.rows = []
         tid = self.team.currentData()
         if s and tid is not None:
-            for a in sorted(s.db.team_squads.get(tid, []), key=lambda a: a.order):
+            for idx, a in enumerate(sorted(s.db.team_squads.get(tid, []), key=lambda a: a.order)):
                 p = s.db.players.get(a.player_id)
                 if not p:
                     continue
-                self.rows.append({"pid": a.player_id, "num": a.shirt_num, "names": [p.name, p.shirt_name, *p.names],
+                self.rows.append({"role": "XI" if idx < 11 else "Bench" if idx < 22 else "Reserve", "pid": a.player_id, "num": a.shirt_num, "names": [p.name, p.shirt_name, *p.names],
                                   "name": p.name, "path": "", "how": "", "crop": None})
         self.match()
 
@@ -214,7 +215,7 @@ class TeamMinifaceTab(QWidget):
         plist = []
         for r in self.rows:
             p = s.db.players.get(r["pid"])
-            plist.append((r["pid"], r["name"], r["num"], p.pos_str if p else ""))
+            plist.append((r["pid"], r["name"], r["num"], (p.pos_str if p else "") + " " + r["role"]))
         text = miniface.build_ai_prompt(self.team.currentText().split("  [")[0], plist)
         QApplication.clipboard().setText(text)
         self.log.setPlainText("Prompt copied. Paste it into a chatbot WITH web search, copy its answer (lines '<id> | <url>') "
@@ -305,11 +306,16 @@ class TeamMinifaceTab(QWidget):
             chk = QTableWidgetItem()
             chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
             chk.setCheckState(Qt.Checked if r["path"] else Qt.Unchecked)
-            vals = [None, str(r["pid"]), str(r["num"]), r["name"], os.path.basename(r["path"]) or "-",
+            vals = [None, r["role"], str(r["pid"]), str(r["num"]), r["name"], os.path.basename(r["path"]) or "-",
                     {"id": "by id", "name": "by name", "manual": "manual", "web": "online"}.get(r["how"], "no image")]
             self.table.setItem(i, 0, chk)
             for c in range(1, len(COLS)):
                 self.table.setItem(i, c, QTableWidgetItem(vals[c]))
+            bg = ROLE_BG.get(r["role"])
+            if bg:
+                from PySide6.QtGui import QBrush, QColor
+                for c in range(len(COLS)):
+                    self.table.item(i, c).setBackground(QBrush(QColor(bg)))
         n = sum(1 for r in self.rows if r["path"])
         self.main.set_status(f"{n} of {len(self.rows)} players have an image.")
         self.preview()
