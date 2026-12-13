@@ -374,7 +374,7 @@ class DailyTab(QWidget):
         top_bar = QHBoxLayout()
         self.src_cb = QComboBox()
         for label, key in (
-            ("Transfermarkt (main; browser if blocked)", 1),
+            ("Transfermarkt (main) > FotMob (backup) > browser", 1),
             ("Transfermarkt (browser only)", 3),
             ("Sofascore (experimental) + Transfermarkt backup", 4),
             ("FotMob (live)", 0),
@@ -727,15 +727,19 @@ class DailyTab(QWidget):
         if mode in (3, 4):
             return self._browser_fetch(tid, team_name, manual_link, auto=(mode == 4))
         if mode == 1:
-            # Transfermarkt straight from the program; if the site blocks it (or gives a tiny squad), the browser takes over
-            try:
-                sq = self._fetch_plain(tid, team_name, mode, manual_link)
-                if sq is not None and len(sq.members) < 14:
-                    raise ValueError("only %d players" % len(sq.members))
-                return sq
-            except Exception as exc:  # noqa: BLE001
-                self.win.set_status(f"Transfermarkt blocked or incomplete ({str(exc)[:60]}); opening the browser...")
-                return self._browser_fetch(tid, team_name, manual_link, auto=False)
+            # Main: Transfermarkt. Backup: FotMob (straight from the program). Last resort: the browser window.
+            for src, label in ((1, "Transfermarkt"), (0, "FotMob")):
+                try:
+                    sq = self._fetch_plain(tid, team_name, src, manual_link if src == 1 else "")
+                    if sq is not None and len(sq.members) >= 14:
+                        if src == 0:
+                            sq.source += " [backup: Transfermarkt failed]"
+                        return sq
+                    raise ValueError("no squad" if sq is None else "only %d players" % len(sq.members))
+                except Exception as exc:  # noqa: BLE001
+                    self.win.set_status(f"{label} failed ({str(exc)[:70]}); trying the next source...")
+                    QApplication.processEvents()
+            return self._browser_fetch(tid, team_name, manual_link, auto=False)
         return self._fetch_plain(tid, team_name, mode, manual_link)
 
     def _fetch_plain(self, tid: int, team_name: str, mode: int, manual_link: str = "") -> ds.LiveSquad | None:
@@ -756,10 +760,10 @@ class DailyTab(QWidget):
                 return ds.fetch_fotmob_team(fid, use_cache=True, lineup_mode=self._lineup_mode())
 
         if mode == 0:
-            hits = ds.search_fotmob_team(team_name)
-            if not hits:
+            hit = ds._best_fotmob_match(team_name)
+            if not hit:
                 return None
-            return ds.fetch_fotmob_team(hits[0][0], use_cache=True, lineup_mode=self._lineup_mode())
+            return ds.fetch_fotmob_team(hit[0], use_cache=True, lineup_mode=self._lineup_mode())
         hits = ds.search_transfermarkt_team(team_name)
         if not hits:
             return None

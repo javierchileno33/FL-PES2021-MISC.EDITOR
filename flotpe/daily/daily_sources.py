@@ -230,10 +230,12 @@ def _best_fotmob_match(club_name, prefer_leagues=None):
     """
     pref = {steal.norm(x) for x in (prefer_leagues or ()) if x}
     m_pref = re.match(
-        r"^(c\.?s\.?d\.?|c\.?d\.?|c\.?a\.?|f\.?c\.?|s\.?c\.?|a\.?c\.?|u\.?d\.?|r\.?c\.?d\.?|club\s+deportivo|club\s+atletico)\s+(.+)$",
+        r"^(c\.?s\.?d\.?|c\.?d\.?|c\.?a\.?|f\.?c\.?|s\.?c\.?|a\.?c\.?|u\.?d\.?|r\.?c\.?d\.?|club\s+deportivo|club\s+atletico|club\s+de\s+deportes|deportes|deportivo|club)\s+(.+)$",
         club_name.strip(), flags=re.I,
     )
     prefix_tok = re.sub(r"\.", "", m_pref.group(1)).upper() if m_pref else ""
+    if prefix_tok and len(prefix_tok) > 4:
+        prefix_tok = ""  # word prefixes (Deportes, Club...) are only dropped, never re-appended
     stripped = m_pref.group(2).strip() if m_pref else club_name.strip()
     no_city = re.sub(r"\s+de\s+[A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñ\s-]+$", "", stripped).strip()
 
@@ -580,7 +582,11 @@ def fetch_fotmob_team(fotmob_id, use_cache=True, lineup_mode=LINEUP_LAST):
         all_fx = ((data.get("fixtures") or {}).get("allFixtures") or {}).get("fixtures") or []
         finished = [m for m in all_fx if isinstance(m, dict) and (m.get("status") or {}).get("finished")]
         match_lineups = []
-        for m in finished[-(LINEUP_MATCHES if avg else 1):]:
+        want_n = LINEUP_MATCHES if avg else 1
+        # Walk back from the latest match: FotMob often has no lineup for the very last one(s)
+        for m in reversed(finished[-(want_n + 6):]):
+            if len(match_lineups) >= want_n:
+                break
             mid = m.get("id")
             purl = m.get("pageUrl")
             if not mid or not purl:
@@ -588,7 +594,7 @@ def fetch_fotmob_team(fotmob_id, use_cache=True, lineup_mode=LINEUP_LAST):
             try:
                 ml = _fetch_fotmob_match_lineup(mid, purl, fotmob_id, use_cache=use_cache)
                 if ml:
-                    match_lineups.append(ml)
+                    match_lineups.insert(0, ml)
             except Exception:
                 continue
         if match_lineups:
