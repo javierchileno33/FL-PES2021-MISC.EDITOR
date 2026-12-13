@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.15
+- **Daily Updater: new source "Browser (FotMob / Transfermarkt / more)".** Opens an embedded real browser (same engine as *Pick photos*) with buttons for FotMob, Transfermarkt, Sofascore, BeSoccer and Google and an editable search box. Find the club, open its team page and press **Use this page**: the squad, stats and match lineups are then loaded by that same browser, so bot filters (Transfermarkt's WAF, FotMob blocks) answer like they do to a person, and a check can be solved in the window. The link is remembered per club: next time *Auto* goes straight to it. Works with "Last XI / Average of last 5" and with the batch/league buttons (one window per club). Imports exist for FotMob and Transfermarkt team pages; Sofascore/BeSoccer/Google are there to look things up.
+
 ## 0.1.14
 - **Daily Updater "Last XI" now uses the starting XI of the last match** (read from the match page, where a player who was later substituted is still a starter); the team page's "last lineup" is only a fallback. Lineup names are matched to the squad more loosely (e.g. "Montreal" vs "Joaquin Montreal Soto"), and any lineup name that still can't be matched is shown as a `[WARN]` in the log instead of being silently replaced by another player.
 

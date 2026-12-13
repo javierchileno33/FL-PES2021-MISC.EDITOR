@@ -373,7 +373,7 @@ class DailyTab(QWidget):
         # Top source bar
         top_bar = QHBoxLayout()
         self.src_cb = QComboBox()
-        self.src_cb.addItems(["FotMob (live)", "Transfermarkt (live)", "AI JSON Prompt / Import"])
+        self.src_cb.addItems(["FotMob (live)", "Transfermarkt (live)", "AI JSON Prompt / Import", "Browser (FotMob / Transfermarkt / more)"])
         self.cb_stats = QCheckBox("Also overwrite abilities of matched FL 2027 players")
         top_bar.addWidget(QLabel("Default Auto Source:"))
         top_bar.addWidget(self.src_cb)
@@ -680,7 +680,22 @@ class DailyTab(QWidget):
     def _lineup_mode(self) -> str:
         return self.lineup_cb.currentData() or ds.LINEUP_LAST
 
+    def _browser_fetch(self, tid: int, team_name: str, manual_link: str = "") -> ds.LiveSquad | None:
+        from .browser_source import BrowserSourceDialog
+        saved = self._saved_links.get(f"fl:{tid}", {})
+        if saved.get("source") == "transfermarkt" and saved.get("slug") and saved.get("id"):
+            auto = "tm:%s:%s" % (saved["slug"], saved["id"])
+        else:
+            auto = manual_link.strip() or str(saved.get("url") or saved.get("id") or saved.get("fotmob_id") or "")
+        dlg = BrowserSourceDialog(self, team_name, self._lineup_mode(), auto_link=auto)
+        if dlg.exec() != QDialog.Accepted or dlg.squad is None:
+            return None
+        self._save_manual_link(tid, team_name, dlg.used_url)
+        return dlg.squad
+
     def _fetch_from_link_or_auto(self, tid: int, team_name: str, mode: int, manual_link: str = "") -> ds.LiveSquad | None:
+        if mode == 3:
+            return self._browser_fetch(tid, team_name, manual_link)
         link = manual_link.strip()
         if not link:
             saved = self._saved_links.get(f"fl:{tid}", {})

@@ -184,7 +184,13 @@ def parse_tm_url(text):
 
 # ------------------------------------------------------------------ FotMob HTTP scraper
 
+# When set (by the embedded-browser source), every page download goes through it: url -> html.
+HTTP_HOOK = None
+
+
 def _http_get(url, headers, timeout=20):
+    if HTTP_HOOK is not None:
+        return HTTP_HOOK(url)
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read().decode("utf-8", "replace")
