@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field, replace
 import re
 import unicodedata
+import zlib
 
 from ..core.pesdb import ABIL_BITS, POS_BITS, POS_NAMES, AssignmentRecord, PlayerRecord
 from ..core.session import FLSession
@@ -46,6 +47,14 @@ def estimate_ovr(lp: LivePlayer, team_avg_ovr: int = 72) -> int:
         else:
             val_ovr = 66
         base = int(round(0.55 * base + 0.45 * val_ovr))
+    # Spread players around the team average when the source gives no rating/value
+    # (lower leagues): playing time, output and age, plus a tiny stable per-name offset.
+    if not (lp.rating and lp.rating > 4.5) and not lp.transfer_value:
+        base += min(4, lp.starts + lp.appearances // 5)
+        base += min(3, (lp.goals + lp.assists) // 3)
+        if lp.age:
+            base += 1 if 22 <= lp.age <= 31 else (-3 if lp.age < 19 else (-1 if lp.age < 22 else -1))
+        base += (zlib.crc32(_norm(lp.name).encode()) % 5) - 2
     return max(55, min(92, base))
 
 
@@ -342,6 +351,7 @@ def build_daily_plan(
         if best_pid is not None:
             used_pids.add(best_pid)
             status = "matched"
+            est = db.players[best_pid].overall()  # real FL 2027 rating of the matched player
             lbl = f"{db.players[best_pid].name} (ID {best_pid}, OVR {db.players[best_pid].overall()})"
         else:
             while free_idx < len(free_agents) and free_agents[free_idx] in used_pids:
