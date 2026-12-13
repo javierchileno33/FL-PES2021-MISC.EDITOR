@@ -615,6 +615,15 @@ def fetch_fotmob_team(fotmob_id, use_cache=True, lineup_mode=LINEUP_LAST):
             fmt, xi, cap, starts_map, bench_map = _build_avg_lineup(match_lineups, sq.members)
             if fmt:
                 sq.formation = fmt
+            if not avg:
+                # Last XI = that match's initial XI exactly as played (its own positions), not re-slotted
+                # into a canonical formation (that swapped RW/CAM/LW into LM/AM/RM and moved players sideways).
+                xi = list(match_lineups[-1].get("starters") or xi)
+                # FotMob lists each row from the player's right to left; the game lays out left -> right
+                grouped = {}
+                for it in xi:
+                    grouped.setdefault(it[1], []).append(it)
+                xi = [it for grp in grouped.values() for it in reversed(grp)]
             if xi:
                 sq.starting_xi = xi
             if cap:

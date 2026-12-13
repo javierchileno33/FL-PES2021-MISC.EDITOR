@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.25
+- **FotMob "Last XI" keeps the positions and sides the players really played.** It used to rebuild the lineup into a canonical formation, so e.g. Palestino's RW / CAM / LW (Alegría, Abrigo, Munder) came out as LM / AM / RM, and the pairs of midfielders and centre-backs were swapped left/right. Now the most recent match's initial XI is used as FotMob shows it (each row read left to right), and the formation written to the team follows it. The *Average of last 5* mode is unchanged. Checked against FotMob's data for Palestino (4-2-3-1).
+
 ## 0.1.24
 - **The team plays the formation it really used.** When the XI comes from a real lineup (Transfermarkt match report or FotMob), the club's formation in the game (all 3 tactic variants, and the Game Plan of EDIT00000000) is rewritten with the positions those 11 played: e.g. San Luis de Quillota 4-3-3 = Peranic; Durán LB, Meza CB, Muñoz CB, Avello RB; Torres DMF; Muñoz Alister CMF, Catalán CMF; Parada LWF, Pinilla CF, Pastenes RWF. Before, the real XI was squeezed into whatever formation the club had in the game. Without a real lineup the old behaviour (fit into the game formation) stays.
 - **Transfermarkt pitch reading:** a pair of midfielders behind a front line that already has wingers are central midfielders (CMF), not LMF/RMF.
