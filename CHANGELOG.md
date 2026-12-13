@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.3
+- **Every search lets you type the name**: the team selector of Team minifaces and the league selectors of the Stealer are now editable boxes with a "contains" filter (type part of a name). New **Search online for** field in Team minifaces: it fills with the selected player's name, you can correct it (e.g. a nickname) and press Enter to search that exact text.
+
 ## 0.1.2
 - **New "Team minifaces" tab**: pick a team, choose a folder of player images and install the minifaces of the whole squad in one go. Images are matched to players by id (`63462.png`, `63462_name.png`) or by player name (accents/case ignored, sub-folders searched); double-click a row to pick another image by hand, untick rows to skip them. Progress bar, then a summary: how many were installed, which failed (one bad image never stops the rest) and which players had no image. **Find missing online** searches Sofifa first (transparent portraits) and Wikipedia (English, then Spanish) as fallback for every player without an image, downloads the lead photo (cached in `livecpk\_miniface_web`) and fills the row as "online" so you can review it before installing. The run is one batch: *Undo last batch* restores every previous file. Same background removal and DXT5 output as the Minifaces tab; the single-player tab is unchanged.
 

@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..searchable import make_searchable
 from ..core.pesdb import POS_NAMES
 from . import steal
 
@@ -52,7 +53,7 @@ class WholeLeagueDialog(QDialog):
         # Target FL 2027 league selector (replace existing league OR create brand-new league)
         lg_row = QHBoxLayout()
         lg_row.addWidget(QLabel("Target FL 2027 league:"))
-        self.target_league_cb = QComboBox()
+        self.target_league_cb = make_searchable(QComboBox())
         fl_leagues = [
             (cid, c.display_name("es") or c.display_name("en") or c.code, session.db.comp_teams.get(cid, []))
             for cid, c in session.db.competitions.items()
@@ -211,7 +212,7 @@ class StealerTab(QWidget):
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
         lv.addWidget(QLabel("Source team"))
-        self.league_cb = QComboBox()
+        self.league_cb = make_searchable(QComboBox())
         self.league_cb.currentIndexChanged.connect(self.fill_source_teams)
         self.src_filter = QLineEdit(placeholderText="Filter source teams...")
         self.src_filter.textChanged.connect(self.fill_source_teams)

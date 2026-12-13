@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core import miniface
+from ..searchable import make_searchable
 from .miniface_tab import _pix
 
 COLS = ["Install", "Id", "#", "Player", "Image", "Match"]
@@ -45,7 +47,7 @@ class TeamMinifaceTab(QWidget):
         v.addWidget(info)
         top = QHBoxLayout()
         top.addWidget(QLabel("Team:"))
-        self.team = QComboBox()
+        self.team = make_searchable(QComboBox())
         self.team.setMinimumWidth(280)
         self.team.currentIndexChanged.connect(self.load_team)
         top.addWidget(self.team)
@@ -59,6 +61,16 @@ class TeamMinifaceTab(QWidget):
         self.folder_lbl = QLabel("(no folder)")
         top.addWidget(self.folder_lbl, 1)
         v.addLayout(top)
+        srow = QHBoxLayout()
+        srow.addWidget(QLabel("Search online for:"))
+        self.q = QLineEdit()
+        self.q.setPlaceholderText("Type a name (fills with the selected player's name; edit it and press Enter)")
+        self.q.returnPressed.connect(self.search_one)
+        srow.addWidget(self.q, 1)
+        b_one = QPushButton("Search for selected row")
+        b_one.clicked.connect(self.search_one)
+        srow.addWidget(b_one)
+        v.addLayout(srow)
         opts = QHBoxLayout()
         self.cut = QCheckBox("Remove background")
         self.cut.setChecked(True)
@@ -211,7 +223,29 @@ class TeamMinifaceTab(QWidget):
             self.fill()
             self.table.selectRow(row)
 
+    def search_one(self) -> None:
+        """Search online with the TYPED name and put the result on the selected row."""
+        row = self.table.currentRow()
+        lc = self._livecpk()
+        text = self.q.text().strip()
+        if not lc or row < 0 or row >= len(self.rows) or not text:
+            self.main.set_status("Select a player row and type a name to search.")
+            return
+        from ..core import webfaces
+        r = self.rows[row]
+        self.main.set_status(f"Searching online: {text}...")
+        # cache key includes the typed text so a corrected name never reuses an old wrong photo
+        path, msg = webfaces.download(text, f"{r['pid']}_{abs(hash(text)) % 10**6}", os.path.join(lc, "_miniface_web"))
+        if path:
+            r["path"], r["how"] = path, "web"
+            self.fill()
+            self.table.selectRow(row)
+        self.main.set_status(f"{text}: {msg}")
+
     def preview(self) -> None:
+        row = self.table.currentRow()
+        if 0 <= row < len(self.rows):
+            self.q.setText(self.rows[row]["name"])
         row = self.table.currentRow()
         if row < 0 or row >= len(self.rows) or not self.rows[row]["path"]:
             self.pv.clear()
