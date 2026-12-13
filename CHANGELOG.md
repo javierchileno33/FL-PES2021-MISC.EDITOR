@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.26
+- **Warning when the source lists more than 40 players.** The game's squad record holds 40, so the rest cannot be written (Colo-Colo lists 45 on Transfermarkt). The plan now warns and names who is left out (the least used).
+- **New players no longer inherit a commentary name.** Players created from the template copied its `callname_id`, so the commentator could say another player's name; it is now 0 (use the player's own id).
+
 ## 0.1.25
 - **FotMob "Last XI" keeps the positions and sides the players really played.** It used to rebuild the lineup into a canonical formation, so e.g. Palestino's RW / CAM / LW (Alegría, Abrigo, Munder) came out as LM / AM / RM, and the pairs of midfielders and centre-backs were swapped left/right. Now the most recent match's initial XI is used as FotMob shows it (each row read left to right), and the formation written to the team follows it. The *Average of last 5* mode is unchanged. Checked against FotMob's data for Palestino (4-2-3-1).
 

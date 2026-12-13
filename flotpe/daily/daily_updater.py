@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field, replace
 import re
+import struct
 import unicodedata
 import zlib
 
@@ -97,6 +98,7 @@ def synth_fl27_abilities(pos_idx: int, ovr: int) -> list[int]:
     return a
 
 
+MAX_SQUAD = 40  # PlayerAssignment / Game Plan squad record holds 40 player ids
 MIN_SQUAD = 14  # never replace a squad with fewer players than this
 
 # Country names as the sources write them -> the name the game's national team uses
@@ -431,7 +433,14 @@ def build_daily_plan(
             "Lineup players not found in the squad list (filled with another player): " + ", ".join(unmatched_xi)
         )
 
-    for i, (lp, is_st) in enumerate(ordered_live[:40]):
+    if len(ordered_live) > MAX_SQUAD:
+        left_out = [lp.name for lp, _ in ordered_live[MAX_SQUAD:]]
+        plan.warnings.append(
+            f"The source lists {len(ordered_live)} players but the game's squad format holds {MAX_SQUAD}: "
+            f"left out ({len(left_out)}): " + ", ".join(left_out)
+        )
+
+    for i, (lp, is_st) in enumerate(ordered_live[:MAX_SQUAD]):
         pos_idx = _POS_CODE_TO_IDX.get(lp.position.upper(), 5)
         num = lp.shirt if (1 <= lp.shirt <= 99 and lp.shirt not in used_nums) else 0
         if not num:
@@ -528,6 +537,7 @@ def apply_daily_plan(
             next_pid += 1
             prec = PlayerRecord.from_bytes(bytes(template_raw))
             prec.player_id = pid
+            struct.pack_into("<I", prec.raw, 4, 0)  # callname_id 0 = use own id (do not inherit the template's commentary name)
             db.players[pid] = prec
             created += 1
             write_full = True
