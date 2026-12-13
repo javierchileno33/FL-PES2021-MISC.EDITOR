@@ -315,36 +315,35 @@ def undo_batch(livecpk_dir: str) -> tuple[int, str | None]:
 
 
 def build_ai_prompt(team_name: str, players: list[tuple[int, str, int, str]]) -> str:
-    """Prompt for ANY chatbot (with or without web/file tools).
+    """Prompt for a chatbot WITH web search: it answers with a plain list `player_id | direct image URL`.
 
-    Chat AIs usually cannot browse, download or create zips, so the prompt asks for a complete Python
-    script (the player list is embedded as data) that the user runs on the PC; an AI that can create
-    files may simply deliver the zip. players: [(player_id, full name, shirt number, position)].
+    No Python and no zip: the user pastes the answer into the tool (`parse_url_list`), which downloads the
+    images itself. players: [(player_id, full name, shirt number, position)].
     """
-    rows = "\n".join(f'    ({pid}, "{name}"),  # #{num} {pos}' for pid, name, num, pos in players)
+    rows = "\n".join(f"{pid} | {name} | #{num} | {pos}" for pid, name, num, pos in players)
     return (
-        f"I need head-and-shoulders portraits of every player of {team_name} (current squad) as `<player_id>.png` "
-        "files inside ONE zip, for a football game mod.\n\n"
-        "FIRST: if you can browse the web AND create/send files, do it yourself and give me the zip. "
-        "If you cannot (most chat AIs cannot), do NOT apologise or explain how to do it by hand: write ONE complete, "
-        "ready-to-run Python 3 script instead (libraries: requests, beautifulsoup4, Pillow) that I run on my PC.\n\n"
-        "Player list (player_id is the ONLY thing used for file names; do NOT invent URLs or ids, look the players up "
-        "by NAME at run time):\n"
-        "PLAYERS = [\n" + rows + "\n]\n\n"
-        "The script must:\n"
-        "1. For each player, search by name + the team name and find a portrait, trying sources in this order and "
-        "falling back automatically: (a) sofifa.com player search -> portrait from cdn.sofifa.net (transparent PNG), "
-        "(b) transfermarkt (search page -> profile -> header image), (c) Wikipedia/Wikimedia API lead image. "
-        "Check the page really is that footballer (name and team) before accepting the image.\n"
-        "2. Use a normal browser User-Agent, a 1-2 second pause between requests, timeouts and retries; one failure "
-        "must never stop the script.\n"
-        "3. Convert whatever is downloaded to PNG with Pillow, at least 256x256, keep transparency if it has any, "
-        "and save it as `<player_id>.png` in a folder named "
-        f"`{team_name}` (files directly inside, no sub-folders).\n"
-        f"4. At the end create `{team_name}.zip` from that folder and print a summary: how many were saved, and the "
-        "list of players (id and name) with no photo and why.\n"
-        "Show only the script plus one line on how to run it. Never generate or invent faces."
+        f"Use your web search. For each player of {team_name} (current squad) below, find a clear head-and-shoulders "
+        "portrait (front facing, no sunglasses/hat, ideally a transparent-background PNG, e.g. the player's "
+        "cdn.sofifa.net image; otherwise Transfermarkt or Wikimedia) and give me its DIRECT image URL "
+        "(the address that ends in .png/.jpg/.webp and opens just the picture).\n\n"
+        "Players (player_id | name | shirt number | position):\n"
+        f"{rows}\n\n"
+        "Answer ONLY with one line per player, in exactly this format and nothing else:\n"
+        "<player_id> | <direct image URL>\n"
+        "Rules: use only URLs you actually saw in search results or pages, never guess or invent a URL; if you find "
+        "no real photo for a player write `<player_id> | NONE`; never mix up players; no explanations, no tables, "
+        "no markdown, no code block."
     )
+
+
+def parse_url_list(text: str) -> dict[int, str]:
+    """Read lines like `63462 | https://...png` (also `63462: url`, `63462,url`, `63462 url`)."""
+    out: dict[int, str] = {}
+    for line in text.splitlines():
+        m = re.match(r"^\W*(\d{1,7})\s*[|:,;\s-]+\s*<?(https?://[^\s<>)\]|]+)", line.strip())
+        if m:
+            out.setdefault(int(m.group(1)), m.group(2).rstrip(".,;"))
+    return out
 
 
 def extract_zip(zip_path: str, dest_dir: str) -> str:

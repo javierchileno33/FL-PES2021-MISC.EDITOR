@@ -56,10 +56,14 @@ class TeamMinifaceTab(QWidget):
         b_web.clicked.connect(self.find_online)
         top.addWidget(b_web)
         b_prompt = QPushButton("Copy AI prompt")
-        b_prompt.setToolTip("Copies a prompt for an AI with web access: it downloads the squad's photos as <id>.png "
-                            "in one zip. Then load that zip with 'Choose folder / zip...'.")
+        b_prompt.setToolTip("Copies a prompt for a chatbot with web search. Its answer is a list '<id> | <image URL>'; "
+                            "copy it and press 'Paste AI answer'. No Python, no zip.")
         b_prompt.clicked.connect(self.copy_prompt)
         top.addWidget(b_prompt)
+        b_paste = QPushButton("Paste AI answer")
+        b_paste.setToolTip("Paste the AI's list '<id> | <image URL>': the program downloads every image itself.")
+        b_paste.clicked.connect(self.paste_answer)
+        top.addWidget(b_paste)
         b_folder = QPushButton("Choose folder / zip...")
         b_folder.clicked.connect(self.choose_folder)
         top.addWidget(b_folder)
@@ -168,9 +172,47 @@ class TeamMinifaceTab(QWidget):
             plist.append((r["pid"], r["name"], r["num"], p.pos_str if p else ""))
         text = miniface.build_ai_prompt(self.team.currentText().split("  [")[0], plist)
         QApplication.clipboard().setText(text)
-        self.log.setPlainText("Prompt copied. Paste it into an AI that can browse and create files, wait for the zip, "
-                              "then press 'Choose folder / zip...' and select it.")
+        self.log.setPlainText("Prompt copied. Paste it into a chatbot WITH web search, copy its answer (lines '<id> | <url>') "
+                              "and press 'Paste AI answer'.")
         self.main.set_status("AI prompt copied to the clipboard.")
+
+    def paste_answer(self) -> None:
+        """Take the chatbot's `<id> | <url>` list from the clipboard and download the images."""
+        from PySide6.QtWidgets import QApplication
+
+        from ..core import webfaces
+        lc = self._livecpk()
+        if not lc or not self.rows:
+            return
+        urls = miniface.parse_url_list(QApplication.clipboard().text())
+        by_id = {r["pid"]: r for r in self.rows}
+        todo = [(pid, u) for pid, u in urls.items() if pid in by_id]
+        if not todo:
+            QMessageBox.information(self, "Paste AI answer", "Copy the AI's answer first (lines like '63462 | https://...png'), then press this button.")
+            return
+        cache = os.path.join(lc, "_miniface_web")
+        os.makedirs(cache, exist_ok=True)
+        self.bar.setVisible(True)
+        self.bar.setRange(0, len(todo))
+        ok, bad = 0, []
+        for i, (pid, u) in enumerate(todo):
+            self.main.set_status(f"Downloading {i + 1}/{len(todo)}: {by_id[pid]['name']}...")
+            try:
+                data = webfaces._get(u, 30)
+                Image.open(__import__("io").BytesIO(data)).verify()  # really an image?
+                path = os.path.join(cache, f"{pid}_ai{os.path.splitext(u.split('?')[0])[1].lower() or '.png'}")
+                with open(path, "wb") as fh:
+                    fh.write(data)
+                by_id[pid]["path"], by_id[pid]["how"] = path, "web"
+                ok += 1
+            except Exception as exc:  # noqa: BLE001
+                bad.append(f"{by_id[pid]['name']} ({pid}): {type(exc).__name__}")
+            self.bar.setValue(i + 1)
+            QApplication.processEvents()
+        self.bar.setVisible(False)
+        self.fill()
+        self.log.setPlainText(f"Downloaded {ok} of {len(todo)} images from the AI's list. Check each row before installing.\n"
+                              + "\n".join("FAILED " + b for b in bad))
 
     def choose_folder(self) -> None:
         box = QMessageBox(self)

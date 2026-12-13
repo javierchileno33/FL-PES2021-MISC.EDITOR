@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.1.6
-- **Copy AI prompt now works with any chatbot.** Chat AIs usually cannot browse, download or create zips, so the prompt asks for one complete Python script (player ids and names embedded; looks players up by name on Sofifa, then Transfermarkt, then Wikipedia; no invented URLs) that you run on your PC to get a zip of `<id>.png`. An AI that can create files may just return the zip. Load it with *Choose folder / zip...*.
+- **Copy AI prompt, no Python**: the prompt now asks a chatbot with web search for a plain list `<player_id> | <direct image URL>` (never invented URLs, `NONE` when there is no photo). Copy its answer and press **Paste AI answer**: the program downloads every image itself, fills the table and you review before installing. (Zip/folder loading still works.)
 
 ## 0.1.5
 - **Daily Updater XI fixes (seen on Primera B clubs).** *Last XI* gave 3 keepers + 8 defenders when FotMob's team page had no last lineup (common outside the top leagues): it now reads the lineup of the most recent finished match, and if there is none at all it builds a balanced XI for the team's formation (1 GK + best fits by recent starts/rating/value). *Average of last 5* put 2 LB, 5 CMF and no RB/CB pair because players were placed by their squad position: each starter now keeps the position he actually played in the lineup slot (RB, CB, CB, LB, ...).
