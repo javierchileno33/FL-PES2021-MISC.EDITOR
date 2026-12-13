@@ -378,6 +378,31 @@ class DailyTab(QWidget):
         top_bar.addWidget(QLabel("Default Auto Source:"))
         top_bar.addWidget(self.src_cb)
         top_bar.addSpacing(12)
+        self.lineup_cb = QComboBox()
+        self.lineup_cb.addItem("Last XI (most recent match)", ds.LINEUP_LAST)
+        self.lineup_cb.addItem(f"Average of last {ds.LINEUP_MATCHES} matches", ds.LINEUP_AVG)
+        tip = (
+            "Which Starting XI the game uses after the update.\n"
+            "Last XI: the lineup and formation of the club's most recent match.\n"
+            f"Average of last {ds.LINEUP_MATCHES} matches: the most used formation of those matches and, "
+            "slot by slot, the player who started there most often (ties go to the most recent starter).\n"
+            "The XI is placed in the game's formation-slot order. Bench: 1 GK, 4 DEF, 3 MID, 3 FWD "
+            "(most involved players first), then the rest of the squad."
+        )
+        self.lineup_cb.setToolTip(tip)
+        lbl_lineup = QLabel("Play with:")
+        lbl_lineup.setToolTip(tip)
+        top_bar.addWidget(lbl_lineup)
+        top_bar.addWidget(self.lineup_cb)
+        top_bar.addSpacing(12)
+        self.cb_instant = QCheckBox("Apply instantly after download")
+        self.cb_instant.setChecked(True)
+        self.cb_instant.setToolTip(
+            "When a club is loaded with Auto/Manual, write its squad (best XI + bench) to the game right away "
+            "(files are backed up first). Untick to only preview and press APPLY yourself."
+        )
+        top_bar.addWidget(self.cb_instant)
+        top_bar.addSpacing(12)
         top_bar.addWidget(self.cb_stats)
         top_bar.addStretch(1)
 
@@ -652,32 +677,35 @@ class DailyTab(QWidget):
         self._populating = False
         self._update_checked_ui()
 
+    def _lineup_mode(self) -> str:
+        return self.lineup_cb.currentData() or ds.LINEUP_LAST
+
     def _fetch_from_link_or_auto(self, tid: int, team_name: str, mode: int, manual_link: str = "") -> ds.LiveSquad | None:
         link = manual_link.strip()
         if not link:
             saved = self._saved_links.get(f"fl:{tid}", {})
             if saved.get("source") == "transfermarkt" and saved.get("slug") and saved.get("id"):
-                return ds.fetch_transfermarkt_team(saved["slug"], int(saved["id"]), use_cache=True)
+                return ds.fetch_transfermarkt_team(saved["slug"], int(saved["id"]), use_cache=True, lineup_mode=self._lineup_mode())
             link = str(saved.get("url") or saved.get("id") or saved.get("fotmob_id") or "").strip()
 
         if link:
             # Auto-detect Transfermarkt vs FotMob from the pasted link
             tm = ds.parse_tm_url(link)
             if tm:
-                return ds.fetch_transfermarkt_team(tm[0], tm[1], use_cache=True)
+                return ds.fetch_transfermarkt_team(tm[0], tm[1], use_cache=True, lineup_mode=self._lineup_mode())
             fid = ds.parse_fotmob_id(link)
             if fid:
-                return ds.fetch_fotmob_team(fid, use_cache=True)
+                return ds.fetch_fotmob_team(fid, use_cache=True, lineup_mode=self._lineup_mode())
 
         if mode == 0:
             hits = ds.search_fotmob_team(team_name)
             if not hits:
                 return None
-            return ds.fetch_fotmob_team(hits[0][0], use_cache=True)
+            return ds.fetch_fotmob_team(hits[0][0], use_cache=True, lineup_mode=self._lineup_mode())
         hits = ds.search_transfermarkt_team(team_name)
         if not hits:
             return None
-        return ds.fetch_transfermarkt_team(hits[0][0], hits[0][1], use_cache=True)
+        return ds.fetch_transfermarkt_team(hits[0][0], hits[0][1], use_cache=True, lineup_mode=self._lineup_mode())
 
     def _save_manual_link(self, tid: int, team_name: str, link: str) -> None:
         tm = ds.parse_tm_url(link)
@@ -772,6 +800,8 @@ class DailyTab(QWidget):
             f"Loaded {len(self.plan.rows)} players for {team_name} ({self.plan.source_name}, {self.plan.formation})."
         )
         self.win.set_status(f"Dry-run ready for {team_name}.")
+        if self.cb_instant.isChecked():
+            self.apply_update()
 
     def auto_load_league(self) -> None:
         """Auto-fetch & update all clubs in the currently selected league."""

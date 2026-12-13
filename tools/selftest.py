@@ -92,6 +92,30 @@ def test_webfaces():
     print("[OK] webfaces (mocked)")
 
 
+def test_xi_and_bench():
+    LP = daily_sources.LivePlayer
+    pos = ["GK", "RB", "CB", "CB", "LB", "CDM", "CM", "CM", "RW", "ST", "LW"]
+    xi = [LP(name=f"S{i}", position=p) for i, p in enumerate(pos)]
+    slots = [0, 3, 1, 1, 2, 4, 5, 5, 10, 12, 9]  # RWF slot 8 -> RB role 3 etc. (game slot order)
+    shuffled = list(reversed(xi))
+    arranged = daily_updater.arrange_xi(shuffled, slots)
+    assert [daily_updater._live_pos(x) for x in arranged] == [0, 3, 1, 1, 2, 4, 5, 5, 10, 12, 9], arranged
+    others = (
+        [LP(name=f"G{i}", position="GK", starts=i) for i in range(3)]
+        + [LP(name=f"D{i}", position="CB", starts=i) for i in range(6)]
+        + [LP(name=f"M{i}", position="CM", starts=i) for i in range(5)]
+        + [LP(name=f"F{i}", position="ST", starts=i) for i in range(5)]
+    )
+    bench, res = daily_updater.pick_bench(others)
+    lines = [daily_updater._line(daily_updater._live_pos(b)) for b in bench]
+    assert lines == ["GK"] + ["DEF"] * 4 + ["MID"] * 3 + ["FWD"] * 3, lines
+    assert bench[0].name == "G2" and len(res) == len(others) - 11
+    short, _ = daily_updater.pick_bench([LP(name="G", position="GK")] + [LP(name=f"M{i}", position="CM") for i in range(12)])
+    assert len(short) == 11 and sum(1 for b in short if b.position == "GK") == 1
+    assert daily_sources.is_avg_mode("avg") and not daily_sources.is_avg_mode("last")
+    print("[OK] XI slot order + 1/4/3/3 bench")
+
+
 def test_daily_and_callname():
     lp = daily_sources.LivePlayer(name="Test Striker", position="ST", rating=7.8, transfer_value=30_000_000)
     ovr = daily_updater.estimate_ovr(lp, 74)
@@ -298,6 +322,7 @@ if __name__ == "__main__":
     test_team_miniface()
     test_webfaces()
     test_prompt_zip()
+    test_xi_and_bench()
     test_daily_and_callname()
     test_uniparam_kit_registration()
     test_gui_offscreen()

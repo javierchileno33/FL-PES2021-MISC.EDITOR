@@ -88,6 +88,84 @@ def synth_fl27_abilities(pos_idx: int, ovr: int) -> list[int]:
     return a
 
 
+# Bench the game uses for Daily Updater squads: 1 GK + 4 DEF + 3 MID + 3 FWD (11 subs).
+BENCH_SHAPE = (("GK", 1), ("DEF", 4), ("MID", 3), ("FWD", 3))
+
+
+def _line(pos_idx: int) -> str:
+    if pos_idx == 0:
+        return "GK"
+    if pos_idx in (1, 2, 3):
+        return "DEF"
+    if pos_idx in (4, 5, 6, 7, 8):
+        return "MID"
+    return "FWD"
+
+
+def _live_pos(lp: LivePlayer) -> int:
+    return _POS_CODE_TO_IDX.get((lp.position or "").upper(), 5)
+
+
+def _slot_cost(role: int, pos_idx: int) -> int:
+    """How badly a player of `pos_idx` fits a formation slot with `role` (0 = perfect)."""
+    if (role == 0) != (pos_idx == 0):
+        return 100
+    if role == pos_idx:
+        return 0
+    lr, lp_ = _line(role), _line(pos_idx)
+    if lr != lp_:
+        return 6
+    pair = {role, pos_idx}
+    if pair == {2, 3} or pair == {6, 7} or pair == {9, 10}:
+        return 3  # left <-> right
+    return 1 if lr == "DEF" or pair <= {4, 5, 8} else 2
+
+
+def arrange_xi(starters: list[LivePlayer], slot_roles: list[int]) -> list[LivePlayer]:
+    """Order the 11 starters so index i plays formation slot i (the game fields `order` 0..10 by slot)."""
+    if len(starters) != 11 or len(slot_roles) != 11:
+        return sorted(starters, key=lambda lp: (_live_pos(lp), lp.name.lower()))
+    pairs = sorted(
+        (_slot_cost(slot_roles[i], _live_pos(lp)), j, i)
+        for i in range(11) for j, lp in enumerate(starters)
+    )
+    by_slot: dict[int, LivePlayer] = {}
+    used: set[int] = set()
+    for _, j, i in pairs:
+        if i in by_slot or j in used:
+            continue
+        by_slot[i] = starters[j]
+        used.add(j)
+    return [by_slot[i] for i in range(11)]
+
+
+def _sub_rank(lp: LivePlayer):
+    return (-(lp.starts + lp.bench_apps), -lp.rating, -lp.transfer_value, -lp.minutes, lp.name.lower())
+
+
+def pick_bench(others: list[LivePlayer]) -> tuple[list[LivePlayer], list[LivePlayer]]:
+    """Choose the 11 substitutes (1 GK, 4 DEF, 3 MID, 3 FWD, ordered by position) and return (bench, reserves).
+
+    Within each line players are ranked by recent matchday involvement (starts + bench appearances),
+    then rating and market value. If a line is short, the gap is filled by the best remaining outfielders.
+    """
+    pool = sorted(others, key=_sub_rank)
+    bench: list[LivePlayer] = []
+    for line, n in BENCH_SHAPE:
+        bench += [lp for lp in pool if _line(_live_pos(lp)) == line and lp not in bench][:n]
+    total = sum(n for _, n in BENCH_SHAPE)
+    if len(bench) < total:
+        fill = [lp for lp in pool if lp not in bench and _line(_live_pos(lp)) != "GK"]
+        bench += fill[: total - len(bench)]
+    line_order = {"GK": 0, "DEF": 1, "MID": 2, "FWD": 3}
+    bench.sort(key=lambda lp: (line_order[_line(_live_pos(lp))], _sub_rank(lp)))
+    reserves = sorted(
+        (lp for lp in pool if lp not in bench),
+        key=lambda lp: (line_order[_line(_live_pos(lp))], _sub_rank(lp)),
+    )
+    return bench, reserves
+
+
 @dataclass
 class DailyRow:
     slot: int
@@ -163,12 +241,16 @@ def build_daily_plan(
         is_st = len(ordered_live) < 11
         ordered_live.append((lp, is_st))
 
-    # Order starters by position (GK -> DEF -> MID -> FWD), then substitutes also by position
+    # Game order: XI in formation-slot order, then a balanced bench, then the rest of the squad.
     starters_list = [item for item in ordered_live if item[1]]
-    subs_list = [item for item in ordered_live if not item[1]]
-    starters_list.sort(key=lambda item: (_POS_CODE_TO_IDX.get(item[0].position.upper(), 5), item[0].name.lower()))
-    subs_list.sort(key=lambda item: (_POS_CODE_TO_IDX.get(item[0].position.upper(), 5), -item[0].starts, -item[0].rating))
-    ordered_live = starters_list + subs_list
+    others = [item[0] for item in ordered_live if not item[1]]
+    try:
+        slot_roles = [sl.role for sl in session.team_formation(team_id, 0)[:11]]
+    except Exception:
+        slot_roles = []
+    xi_sorted = arrange_xi([lp for lp, _ in starters_list], slot_roles)
+    bench, reserves = pick_bench(others)
+    ordered_live = [(lp, True) for lp in xi_sorted] + [(lp, False) for lp in bench + reserves]
 
     used_pids: set[int] = set(claimed_pids or ())
     used_nums: set[int] = set()

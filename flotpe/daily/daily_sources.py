@@ -44,6 +44,14 @@ HEADERS_HTML = {
 
 AI_FORMAT = "flotpe-ai-import/1"
 CACHE_TTL = 12 * 3600       # 12 hours
+LINEUP_MATCHES = 5          # "avg" lineup mode: aggregate the last 5 finished matches
+LINEUP_LAST = "last"
+LINEUP_AVG = "avg"
+
+
+def is_avg_mode(mode):
+    """True for the average-of-last-N lineup mode (also accepts the old "avg6" name)."""
+    return str(mode or "").lower() in ("avg", "avg5", "avg6")
 
 # Position normalization (English + Spanish + FotMob codes -> canonical 13 codes)
 POS_MAP = {
@@ -517,12 +525,13 @@ def _build_avg_lineup(match_lineups, members):
     return formation, starting_xi, captain, player_starts, player_bench
 
 
-def fetch_fotmob_team(fotmob_id, use_cache=True, lineup_mode="last"):
+def fetch_fotmob_team(fotmob_id, use_cache=True, lineup_mode=LINEUP_LAST):
     """Fetch a club's live squad, formation, starting XI and captain from FotMob SSR __NEXT_DATA__.
 
     lineup_mode:
       - "last": uses overview.lastLineupStats (fast, single request).
-      - "avg6": aggregates the last 6 finished matches' lineups (most used formation & most started XI).
+      - "avg": aggregates the last LINEUP_MATCHES (5) finished matches' lineups: most used formation and,
+        slot by slot, the player who started most often there (ties: the most recent starter).
     """
     cpath = os.path.join(_cache_dir(), "fotmob_%d.json" % int(fotmob_id))
     data = None
@@ -556,11 +565,11 @@ def fetch_fotmob_team(fotmob_id, use_cache=True, lineup_mode="last"):
             pass
 
     sq = parse_fotmob_team(data, fotmob_id)
-    if lineup_mode == "avg6":
+    if is_avg_mode(lineup_mode):
         all_fx = ((data.get("fixtures") or {}).get("allFixtures") or {}).get("fixtures") or []
         finished = [m for m in all_fx if isinstance(m, dict) and (m.get("status") or {}).get("finished")]
         match_lineups = []
-        for m in finished[-6:]:
+        for m in finished[-LINEUP_MATCHES:]:
             mid = m.get("id")
             purl = m.get("pageUrl")
             if not mid or not purl:
@@ -1151,9 +1160,9 @@ def _fetch_tm_match_lineup(match_id, path, verein_id, pid_to_name, use_cache=Tru
     return res
 
 
-def fetch_transfermarkt_team(slug, verein_id, use_cache=True, lineup_mode="avg6"):
+def fetch_transfermarkt_team(slug, verein_id, use_cache=True, lineup_mode=LINEUP_AVG):
     """Fetch a club's squad, stats, formation, Starting XI & matchday subs from Transfermarkt (secondary source),
-    using the exact same lineup/avg6 aggregation pipeline as FotMob."""
+    using the exact same lineup/average aggregation pipeline as FotMob."""
     cpath = os.path.join(_cache_dir(), "tm_%d.json" % int(verein_id))
     cached = None
     if use_cache and os.path.isfile(cpath):
@@ -1197,7 +1206,7 @@ def fetch_transfermarkt_team(slug, verein_id, use_cache=True, lineup_mode="avg6"
     members = [LivePlayer(**d) for d in cached.get("members", [])]
     pid_to_name = {int(k): v for k, v in (cached.get("pid_to_name") or {}).items()}
     reports = cached.get("reports") or []
-    want_reports = reports[-6:] if lineup_mode == "avg6" else reports[-1:]
+    want_reports = reports[-LINEUP_MATCHES:] if is_avg_mode(lineup_mode) else reports[-1:]
 
     match_lineups = []
     for mid, path in want_reports:
@@ -1221,7 +1230,7 @@ def fetch_transfermarkt_team(slug, verein_id, use_cache=True, lineup_mode="avg6"
             nk = steal.norm(mem.name)
             mem.starts = starts_map.get(nk, 0)
             mem.bench_apps = bench_map.get(nk, 0)
-        src_lbl = ("Transfermarkt (Avg %d matches)" % len(match_lineups)) if lineup_mode == "avg6" else "Transfermarkt (Last XI)"
+        src_lbl = ("Transfermarkt (Avg %d matches)" % len(match_lineups)) if is_avg_mode(lineup_mode) else "Transfermarkt (Last XI)"
     else:
         # Fallback: pick top GK + top 10 outfield by season minutes (same balanced shape)
         gks = sorted((m for m in members if m.position == "GK"), key=lambda m: (m.minutes, m.appearances, m.transfer_value), reverse=True)
