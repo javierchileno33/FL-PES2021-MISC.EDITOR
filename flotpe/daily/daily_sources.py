@@ -326,6 +326,21 @@ def _fotmob_pos_from_id(pos_id, usual_id=None):
     return {0: "GK", 1: "CB", 2: "CM", 3: "ST"}.get(uid, "CM")
 
 
+def _gk_first(starters):
+    """FotMob does not always list the keeper first: put the player flagged as GK (position id 11) first,
+    and only if none is flagged treat the first listed as the keeper."""
+    for i, (_, p) in enumerate(starters):
+        if p == "GK":
+            starters.insert(0, starters.pop(i))
+            for j in range(1, len(starters)):
+                if starters[j][1] == "GK":
+                    starters[j] = (starters[j][0], "CB")
+            return starters
+    if starters:
+        starters[0] = (starters[0][0], "GK")
+    return starters
+
+
 def _extract_next_data(html):
     idx = html.find("__NEXT_DATA__")
     if idx < 0:
@@ -388,13 +403,12 @@ def _fetch_fotmob_match_lineup(match_id, page_url, fotmob_id, use_cache=True):
         if not sn:
             continue
         sp = _fotmob_pos_from_id(st.get("positionId"), st.get("usualPlayingPositionId"))
-        if not starters:
-            sp = "GK"
         starters.append((sn, sp))
         if st.get("isCaptain") or st.get("captain"):
             captain = sn
     if len(starters) < 11:
         return None
+    starters = _gk_first(starters[:11]) + starters[11:]
     subs = []
     for st in (team_obj.get("subs") or []):
         if isinstance(st, dict):
@@ -708,8 +722,6 @@ def parse_fotmob_team(data, fotmob_id=0):
             if not sn:
                 continue
             sp = _fotmob_pos_from_id(st.get("positionId"), st.get("usualPlayingPositionId"))
-            if not xi:
-                sp = "GK"
             xi.append((sn, sp))
             if st.get("isCaptain") or st.get("captain"):
                 captain = sn
@@ -725,6 +737,7 @@ def parse_fotmob_team(data, fotmob_id=0):
                 except (TypeError, ValueError):
                     pass
 
+    xi = _gk_first(xi[:11]) + xi[11:] if len(xi) >= 11 else xi
     return LiveSquad(
         club_name=club_name,
         source="FotMob",

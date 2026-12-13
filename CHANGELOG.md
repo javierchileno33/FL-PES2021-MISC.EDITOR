@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.22
+- **FotMob: the keeper is no longer guessed from the list order.** FotMob does not always list the goalkeeper first, so for San Luis de Quillota the striker Yerald Pinilla (listed first) appeared as the goalkeeper. The player FotMob flags as GK is now put first; the "first one is the keeper" rule only applies if none is flagged. Affects *Last XI* and the 5-match average when FotMob is the source (Transfermarkt was already right).
+
 ## 0.1.21
 - **Default Auto Source** now lists only "Transfermarkt (main) > FotMob (backup) > browser"; the other entries (FotMob alone, browser only, Sofascore, AI import) were removed from the selector.
 
