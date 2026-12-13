@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.13
+## 0.1.14
 - **Daily Updater "Last XI" now uses the starting XI of the last match** (read from the match page, where a player who was later substituted is still a starter); the team page's "last lineup" is only a fallback. Lineup names are matched to the squad more loosely (e.g. "Montreal" vs "Joaquin Montreal Soto"), and any lineup name that still can't be matched is shown as a `[WARN]` in the log instead of being silently replaced by another player.
 
 ## 0.1.13
