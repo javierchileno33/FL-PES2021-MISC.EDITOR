@@ -245,8 +245,12 @@ class BrowserSourceDialog(QDialog):
                     QApplication.processEvents()
                     try:
                         self.squad = ds.fetch_transfermarkt_team(tm[0], tm[1], use_cache=True, lineup_mode=self.mode)
+                        if len(self.squad.members) < 14:
+                            raise ValueError("only %d players in the Transfermarkt squad" % len(self.squad.members))
                         self.used_url = "tm:%s:%d" % tm
+                        self.squad.source += " [Sofascore failed: " + "; ".join(errors)[:200] + "]"
                     except Exception as exc:  # noqa: BLE001
+                        self.squad = None
                         errors.append(f"Transfermarkt: {exc}")
         finally:
             ds.HTTP_HOOK = None
@@ -286,9 +290,13 @@ class BrowserSourceDialog(QDialog):
                 self.used_url = "sofa:%d" % sid
             elif tm:
                 self.squad = ds.fetch_transfermarkt_team(tm[0], tm[1], use_cache=True, lineup_mode=self.mode)
+                if len(self.squad.members) < 14:
+                    raise ValueError("only %d players were read from that page" % len(self.squad.members))
                 self.used_url = "tm:%s:%d" % tm
             else:
                 self.squad = ds.fetch_fotmob_team(fid, use_cache=True, lineup_mode=self.mode)
+                if len(self.squad.members) < 14:
+                    raise ValueError("only %d players were read from that page" % len(self.squad.members))
                 self.used_url = "https://www.fotmob.com/teams/%d/overview/team" % fid
         except Exception as exc:  # noqa: BLE001
             self.squad = None

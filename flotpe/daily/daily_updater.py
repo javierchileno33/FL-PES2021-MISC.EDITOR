@@ -97,6 +97,8 @@ def synth_fl27_abilities(pos_idx: int, ovr: int) -> list[int]:
     return a
 
 
+MIN_SQUAD = 14  # never replace a squad with fewer players than this
+
 # Bench the game uses for Daily Updater squads: 1 GK + 4 DEF + 3 MID + 3 FWD (11 subs).
 BENCH_SHAPE = (("GK", 1), ("DEF", 4), ("MID", 3), ("FWD", 3))
 
@@ -418,6 +420,11 @@ def apply_daily_plan(
     save_now: bool = True,
 ) -> list[str]:
     """Write DailyPlan to FLSession (livecpk\\FLOTPE pesdb + EDIT00000000 Game Plan)."""
+    if len(plan.rows) < MIN_SQUAD:
+        raise ValueError(
+            f"{plan.team_name}: the source gave only {len(plan.rows)} player(s) (a squad needs at least {MIN_SQUAD}); "
+            "nothing was changed. Try another source (Sofascore / Manual browser)."
+        )
     db = session.db
     tid = plan.team_id
     next_row_id = max((a.row_id for a in db.assignments), default=100000) + 1

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.19
+- **Safety: a squad is never replaced by a tiny one.** A source that returned a single player (Transfermarkt backup on Deportes Antofagasta) wrote a 1-player squad over the club. Applying now refuses plans with fewer than 14 players ("nothing was changed"), the Transfermarkt/FotMob browser reads count as failed below 14 players (so the next source or the manual page is used), and when the Sofascore read fails and a backup source is used, the source label in the preview/log says why Sofascore failed.
+
 ## 0.1.18
 - **Sofascore team pages are recognised** in their current address form (`sofascore.com/football/team/<name>/<id>`): *Use this page* said "open a team page" on a real Sofascore team page. The automatic search also tries a second search endpoint and, when it finds no team, the window now says what Sofascore answered (number of results, names) instead of an empty "()".
 
