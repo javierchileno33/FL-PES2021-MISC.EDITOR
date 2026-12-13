@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.1.13
+- **Daily Updater "Last XI" now uses the starting XI of the last match** (read from the match page, where a player who was later substituted is still a starter); the team page's "last lineup" is only a fallback. Lineup names are matched to the squad more loosely (e.g. "Montreal" vs "Joaquin Montreal Soto"), and any lineup name that still can't be matched is shown as a `[WARN]` in the log instead of being silently replaced by another player.
+
+## 0.1.13
 - **Minifaces are listed in squad order**: new *Role* column and row shading separate the starting XI (green), the bench (yellow) and the rest of the squad. The Google picker and the AI prompt go through the players in that same order, so the starters come first.
 
 ## 0.1.12

@@ -798,6 +798,7 @@ class DailyTab(QWidget):
         self.table.resizeColumnsToContents()
         self.log.setPlainText(
             f"Loaded {len(self.plan.rows)} players for {team_name} ({self.plan.source_name}, {self.plan.formation})."
+            + "".join("\n[WARN] " + w for w in self.plan.warnings)
         )
         self.win.set_status(f"Dry-run ready for {team_name}.")
         if self.cb_instant.isChecked():
@@ -853,6 +854,7 @@ class DailyTab(QWidget):
                 update_existing_stats=self.cb_stats.isChecked(),
                 save_now=True,
             )
+            lines += ["[WARN] " + w for w in self.plan.warnings]
             self.log.setPlainText("\n".join(lines))
             self.win.set_status(f"Daily update saved for {self.plan.team_name}.")
         except Exception as exc:
@@ -910,6 +912,7 @@ class DailyTab(QWidget):
                     save_now=False,
                 )
                 logs.extend(res)
+                logs.extend(f"[WARN] {tname}: {w}" for w in plan.warnings)
                 ok_count += 1
             except Exception as exc:
                 logs.append(f"[ERR] {tname} ({tid}): {exc}")

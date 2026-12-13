@@ -568,7 +568,9 @@ def fetch_fotmob_team(fotmob_id, use_cache=True, lineup_mode=LINEUP_LAST):
     avg = is_avg_mode(lineup_mode)
     # "Last XI" normally comes straight from the team page; many lower leagues have no lastLineupStats,
     # then the most recent finished match's lineup is read instead (same pipeline, 1 match).
-    if avg or len(sq.starting_xi) < 11:
+    # The match page lists the *initial* XI of that match (a player later substituted is still a starter), so it is
+    # always tried first; the team page's lastLineupStats is only the fallback.
+    if True:
         all_fx = ((data.get("fixtures") or {}).get("allFixtures") or {}).get("fixtures") or []
         finished = [m for m in all_fx if isinstance(m, dict) and (m.get("status") or {}).get("finished")]
         match_lineups = []

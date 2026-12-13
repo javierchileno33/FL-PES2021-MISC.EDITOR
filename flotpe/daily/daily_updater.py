@@ -221,6 +221,32 @@ class DailyPlan:
     source_name: str
     formation: str
     rows: list[DailyRow] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+def _fuzzy_member(sn: str, members: list, seen: set[str]):
+    """Find the squad member a lineup name refers to: same surname, or one name's words contained in the other's
+    (e.g. lineup "Montreal" vs squad "Joaquin Montreal Soto"), best overlap first."""
+    toks = set(sn.split())
+    if not toks:
+        return None
+    best, best_sc = None, 0.0
+    for x in members:
+        nx = _norm(x.name)
+        if nx in seen:
+            continue
+        xt = set(nx.split())
+        inter = len(toks & xt)
+        if not inter:
+            continue
+        sc = inter / len(toks | xt)
+        if toks <= xt or xt <= toks:
+            sc += 1.0
+        if _surname(x.name) == sn.split()[-1]:
+            sc += 0.5
+        if sc > best_sc:
+            best, best_sc = x, sc
+    return best
 
 
 def build_daily_plan(
@@ -267,12 +293,13 @@ def build_daily_plan(
     by_live_norm = {_norm(lp.name): lp for lp in members}
     ordered_live: list[tuple[LivePlayer, bool]] = []
     seen_live: set[str] = set()
+    unmatched_xi: list[str] = []
     for sn in starters_norm[:11]:
         lp = by_live_norm.get(sn)
-        if lp is None:
-            # fallback surname match
-            st = sn.split()[-1] if sn else ""
-            lp = next((x for x in members if _surname(x.name) == st and _norm(x.name) not in seen_live), None)
+        if lp is None or _norm(lp.name) in seen_live:
+            lp = _fuzzy_member(sn, members, seen_live)
+        if lp is None and sn:
+            unmatched_xi.append(sn)
         if lp is not None and _norm(lp.name) not in seen_live:
             if sn in xi_pos:
                 lp = replace(lp, position=xi_pos[sn])
@@ -313,6 +340,10 @@ def build_daily_plan(
         source_name=live_squad.source,
         formation=live_squad.formation or "4-3-3",
     )
+    if unmatched_xi:
+        plan.warnings.append(
+            "Lineup players not found in the squad list (filled with another player): " + ", ".join(unmatched_xi)
+        )
 
     for i, (lp, is_st) in enumerate(ordered_live[:40]):
         pos_idx = _POS_CODE_TO_IDX.get(lp.position.upper(), 5)
