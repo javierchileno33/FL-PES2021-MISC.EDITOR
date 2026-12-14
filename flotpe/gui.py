@@ -32,6 +32,7 @@ from .core.session import (
     save_settings,
 )
 from .callnames.callnames_tab import CallnamesTab
+from .chants.chants_tab import ChantsTab
 from .daily.daily_tab import DailyTab
 from .minifaces.team_tab import TeamMinifaceTab
 from .stealer.stealer_tab import StealerTab
@@ -94,12 +95,14 @@ class MainWindow(QMainWindow):
         self.daily_tab = DailyTab(self)
         self.team_miniface_tab = TeamMinifaceTab(self)
         self.callnames_tab = CallnamesTab(self)
+        self.chants_tab = ChantsTab(self)
 
         tabs = QTabWidget()
         tabs.addTab(self.stealer_tab, "Stealer")
         tabs.addTab(self.daily_tab, "Daily Updater")
         tabs.addTab(self.team_miniface_tab, "Minifaces")
         tabs.addTab(self.callnames_tab, "Callnames")
+        tabs.addTab(self.chants_tab, "Chants")
 
         root = QWidget()
         v = QVBoxLayout(root)
@@ -162,7 +165,7 @@ class MainWindow(QMainWindow):
             QApplication.setOverrideCursor(Qt.WaitCursor)
             self.set_status(f"Loading {'PES 2021' if is_pes2021_dir(gdir) else 'SP Football Life 2027'} from {gdir}...")
             self.session = FLSession(gdir, edit_path=epath, key_path=kpath)
-            for tab in (self.stealer_tab, self.daily_tab, self.team_miniface_tab, self.callnames_tab):
+            for tab in (self.stealer_tab, self.daily_tab, self.team_miniface_tab, self.callnames_tab, self.chants_tab):
                 tab.on_session_loaded()
             ef_txt = "EDIT00000000 loaded" if self.session.edit_file else "pesdb only (no EDIT00000000)"
             self.set_status(
@@ -176,11 +179,14 @@ class MainWindow(QMainWindow):
     def save_session(self) -> None:
         if not self.session:
             return
-        if not self.session.is_dirty:
+        chants = self.chants_tab.dirty
+        if not self.session.is_dirty and not chants:
             self.set_status("No unsaved database changes.")
             return
         try:
-            saved = self.session.save()
+            saved = self.session.save() if self.session.is_dirty else []
+            if chants and self.chants_tab.save():
+                saved.append("ChantList.bin")
             self.set_status(f"Saved {len(saved)} file(s) to livecpk\\FLOTPE / EDIT00000000.")
         except Exception as exc:
             QMessageBox.critical(self, "Save Error", str(exc))

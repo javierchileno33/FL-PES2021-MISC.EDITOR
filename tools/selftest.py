@@ -395,6 +395,42 @@ def test_callnames():
     print("[OK] callnames list, auto-match and Player.bin +0x04")
 
 
+def test_chants():
+    import struct
+    from flotpe.core import chants as ch
+
+    def rec(cue, tag):
+        r = bytearray(ch.REC)
+        r[:len(cue)] = cue.encode()
+        r[80:80 + len(tag)] = tag.encode()
+        return bytes(r)
+
+    teams = {11001: [(0, rec("SP_M0001_001C", "-"))],
+             108: [(0x481, rec("SP_R0108_001A", "BARC_01")), (0x481, rec("SP_R0108_004A", "BARC_02"))],
+             1256: [(0x481, rec("SP_R1256_001A", "COLO_01"))]}
+    order = sorted(teams)
+    recs, rows, slots, ri = [], [], [], {}
+    for t in [11001] + [t for t in order if t != 11001]:
+        ri[t] = len(recs)
+        recs += [r for _f, r in teams[t]]
+    for t in order:
+        rows.append(struct.pack("<IIHHI", t, len(slots), 2, 10, 1))
+        slots += [struct.pack("<II", f, ri[t] + k) for k, (f, _r) in enumerate(teams[t])]
+    rows.append(struct.pack("<IIHHI", 0xFFFFFFFF, len(slots), 2, 60, 0))
+    data = (b"SECD\0\0\x15\x20\x02\0\x01\0" + struct.pack("<III", len(order), len(slots), len(recs)) + bytes(8)
+            + b"".join(rows) + b"".join(slots) + b"".join(recs))
+    cl = ch.ChantList(data)
+    assert cl.build() == data
+    assert cl.teams[1256].source_team() == 1256 and cl.teams[108].tag() == "BARC"
+    cl.set_from(71584, 108)
+    cl.remove(1256)
+    cl2 = ch.ChantList(cl.build())
+    assert sorted(cl2.teams) == [108, 11001, 71584]
+    assert cl2.teams[71584].cue_names() == ["SP_R0108_001A", "SP_R0108_004A"]
+    assert cl2.teams[11001].cue_names() == ["SP_M0001_001C"]
+    print("[OK] ChantList.bin read / give chants / rebuild")
+
+
 if __name__ == "__main__":
     test_ftex_roundtrip()
     test_miniface()
@@ -406,6 +442,7 @@ if __name__ == "__main__":
     test_lineup_positions_nations()
     test_daily_and_callname()
     test_callnames()
+    test_chants()
     test_uniparam_kit_registration()
     test_gui_offscreen()
     if "--real" in sys.argv:

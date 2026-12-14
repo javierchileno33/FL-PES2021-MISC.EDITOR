@@ -9,6 +9,7 @@ Since 0.1.0 the faces, kits and commentary tabs are gone:
 ## Features
 - **Stealer**: Import squads, starting XI, emblems (`e_XXXXXX_r_l.png`), and kits (`.ftex`) from another Football Life / PES 2021 folder, FL Mod Studio tables, or WEPES Option File (`.ted` + `.png`) into FL 2027 — single team or whole league.
 - **Callnames**: see which name the commentator says for each player, search the callname list by typing, listen to it and assign it (one player, a whole team or a league).
+- **Chants**: see which chants the fans of each team sing (`ChantList.bin` of `dt44_all.cpk`), type a team to find chants, listen to them and give a team the chants of another (teams without chants only get the generic crowd).
 - **Daily Updater**: Live squad, lineup, numbers, and ratings updates from FotMob, Transfermarkt, or AI JSON prompt/import, mapped natively to FL 2027's 25-ability system and saved safely to `livecpk\FLOTPE` and `EDIT00000000`.
 
 The data folder stays `SiderAddons\livecpk\FLOTPE` and settings stay in `%APPDATA%\FLOTPE`, so everything saved with FL: OTPE keeps working.
