@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.35
+- **Adboards preview now spans the ENTIRE video (0% to 100%) using the USM `@SFV` seek table.** Long videos like `p_global` (367 MB, ~11 minutes, 1,532 keyframes) previously only sampled the first ~20 seconds; now 30 keyframes are sampled evenly across the full duration via instant byte-offset seeks (showing all rotating sponsors: BMW, McDonald's, BOSS, Nike, Hyundai, Yokohama, Gatorade, Hublot, etc., with exact timestamp in seconds).
+
 ## 0.1.34
 - **Adboards tab: instant in-memory preview (no external `ffmpeg` needed) + Custom Adboard Creator & Injector.**
   - Uses `PyAV` bundled inside the `.exe` and fast partial reads from `Data\\dt90_x64.cpk` (head+tail seek, ~0.04s instead of reading full 367 MB `.usm` files).

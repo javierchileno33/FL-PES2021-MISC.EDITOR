@@ -186,9 +186,9 @@ class AdboardsTab(QWidget):
         self.target_ids: list[int] = []
         self.pat_names: list[str] = []
         self._preview_pat: str = ""
-        self._preview_frames: list[Image.Image] = []
+        self._preview_frames: list[tuple[int, Image.Image]] = []
         self._preview_info: tuple[int, int, int] = (0, 0, 0)
-        self._preview_cache: dict[str, tuple[list[Image.Image], tuple[int, int, int]]] = {}
+        self._preview_cache: dict[str, tuple[list[tuple[int, Image.Image]], tuple[int, int, int]]] = {}
 
         v = QVBoxLayout(self)
         info = QLabel(
@@ -535,7 +535,7 @@ class AdboardsTab(QWidget):
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
                 sider = sider_dir_for(s.game_dir)
-                frames, info = ab.decode_preview_frames(s.game_dir, sider, pat, max_frames=10, step_secs=2)
+                frames, info = ab.decode_preview_frames(s.game_dir, sider, pat, max_frames=30)
                 self._preview_cache[pat] = (frames, info)
                 self._preview_frames, self._preview_info = frames, info
             except Exception as exc:
@@ -565,11 +565,13 @@ class AdboardsTab(QWidget):
         if not (0 <= idx < len(self._preview_frames)):
             return
         w, h, total = self._preview_info
-        secs = total / 30.0 if total else 0.0
+        fi, img = self._preview_frames[idx]
+        total_secs = total / 30.0 if total else 0.0
+        at_secs = fi / 30.0
         self.preview_meta.setText(
-            f"{self._preview_pat} · {w}×{h} px · {total} frames (~{secs:.0f}s) · sample {idx + 1}/{len(self._preview_frames)} (~{idx * 2}s)"
+            f"{self._preview_pat} · {w}×{h} px · {total} frames (~{total_secs:.0f}s) · sample {idx + 1}/{len(self._preview_frames)} (at {at_secs:.0f}s)"
         )
-        pm = _pil_to_pixmap(self._preview_frames[idx])
+        pm = _pil_to_pixmap(img)
         avail_w = max(320, self.preview_lbl.width() - 10)
         avail_h = max(72, self.preview_lbl.height() - 10)
         self.preview_lbl.setPixmap(pm.scaled(avail_w, avail_h, Qt.KeepAspectRatio, Qt.SmoothTransformation))
@@ -584,7 +586,7 @@ class AdboardsTab(QWidget):
             QMessageBox.information(self, "Export PNG", "Select a pattern with a loaded preview first.")
             return
         idx = self.frame_slider.value()
-        img = self._preview_frames[idx]
+        _fi, img = self._preview_frames[idx]
         default_name = f"{self._preview_pat}_{img.size[0]}x{img.size[1]}.png"
         path, _ = QFileDialog.getSaveFileName(self, "Save adboard PNG template", default_name, "PNG Image (*.png)")
         if path:

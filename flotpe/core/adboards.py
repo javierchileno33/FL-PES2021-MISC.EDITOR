@@ -676,14 +676,8 @@ def _read_pattern_file(game_dir: str, sider_dir: str, rel: str, dt90: Cpk | None
     return None
 
 
-def _read_pattern_movie_head_tail(
-    game_dir: str,
-    sider_dir: str,
-    pattern: str,
-    max_head: int = 8 << 20,
-    tail_bytes: int = 4096,
-) -> tuple[bytes, bytes] | None:
-    """Fast partial read of a pattern's `.usm` (head + tail, no full 367 MB read from dt90)."""
+def _open_pattern_movie_source(game_dir: str, sider_dir: str, pattern: str) -> tuple[str, int, int, bool] | None:
+    """Locate a pattern's `.usm` as `(file_path, base_offset, size, is_compressed)` for fast seeking."""
     roots = read_sider_roots(sider_dir)
     dt90 = _open_dt90(game_dir)
     xml_bytes = _read_pattern_file(game_dir, sider_dir, f"{BILL_REL}/{pattern}/{pattern}_df.xml", dt90=dt90)
@@ -695,66 +689,134 @@ def _read_pattern_movie_head_tail(
             rel = m.group(1).lstrip("./").replace("\\", "/")
             usm_rel = f"{BILL_REL}/{pattern}/{rel}"
 
-    def read_fs(path: str) -> tuple[bytes, bytes]:
-        sz = os.path.getsize(path)
-        with open(path, "rb") as fh:
-            head = fh.read(min(sz, max_head))
-            fh.seek(max(0, sz - tail_bytes))
-            tail = fh.read(tail_bytes)
-        return head, tail
-
     for r in roots:
         if usm_rel:
             p = os.path.join(r, *usm_rel.split("/"))
             if os.path.isfile(p):
-                return read_fs(p)
+                return p, 0, os.path.getsize(p), False
         mdir = os.path.join(r, *BILL_REL.split("/"), pattern, "movie")
         if os.path.isdir(mdir):
             for fn in os.listdir(mdir):
                 if fn.lower().endswith(".usm"):
-                    return read_fs(os.path.join(mdir, fn))
+                    p = os.path.join(mdir, fn)
+                    return p, 0, os.path.getsize(p), False
 
     if dt90 is not None and usm_rel and usm_rel in dt90.files:
         off, sz, ex = dt90.files[usm_rel]
-        if sz == ex:
-            with open(dt90.path, "rb") as fh:
-                fh.seek(off)
-                head = fh.read(min(sz, max_head))
-                fh.seek(off + max(0, sz - tail_bytes))
-                tail = fh.read(min(sz, tail_bytes))
-            return head, tail
-        raw = dt90.read(usm_rel)
-        return raw[:max_head], raw[-tail_bytes:]
+        return dt90.path, off, sz, (sz != ex)
     return None
+
+
+def _read_pattern_movie_head_tail(
+    game_dir: str,
+    sider_dir: str,
+    pattern: str,
+    max_head: int = 8 << 20,
+    tail_bytes: int = 4096,
+) -> tuple[bytes, bytes] | None:
+    """Fast partial read of a pattern's `.usm` (head + tail, no full 367 MB read from dt90)."""
+    src = _open_pattern_movie_source(game_dir, sider_dir, pattern)
+    if not src:
+        return None
+    fpath, off, sz, compressed = src
+    if not compressed:
+        with open(fpath, "rb") as fh:
+            fh.seek(off)
+            head = fh.read(min(sz, max_head))
+            fh.seek(off + max(0, sz - tail_bytes))
+            tail = fh.read(min(sz, tail_bytes))
+        return head, tail
+    dt90 = _open_dt90(game_dir)
+    if dt90 is None:
+        return None
+    xml_bytes = _read_pattern_file(game_dir, sider_dir, f"{BILL_REL}/{pattern}/{pattern}_df.xml", dt90=dt90)
+    m = _MOVIE_RE.search(xml_bytes.decode("utf-8", errors="replace")) if xml_bytes else None
+    if not m:
+        return None
+    usm_rel = f"{BILL_REL}/{pattern}/{m.group(1).lstrip('./').replace(chr(92), '/')}"
+    raw = dt90.read(usm_rel)
+    return raw[:max_head], raw[-tail_bytes:]
 
 
 def decode_preview_frames(
     game_dir: str,
     sider_dir: str,
     pattern: str,
-    max_frames: int = 8,
-    step_secs: int = 2,
-) -> tuple[list[Image.Image], tuple[int, int, int]]:
-    """Decode sampled frames from a pattern's USM video in memory using PyAV."""
+    max_frames: int = 30,
+) -> tuple[list[tuple[int, Image.Image]], tuple[int, int, int]]:
+    """Decode frames sampled evenly across the ENTIRE USM video using its `@SFV` seek table."""
     import av
 
-    ht = _read_pattern_movie_head_tail(game_dir, sider_dir, pattern, max_head=12 << 20)
-    if not ht:
+    src = _open_pattern_movie_source(game_dir, sider_dir, pattern)
+    if not src:
         raise FileNotFoundError(f"Video (.usm) not found for pattern '{pattern}'")
-    head, _tail = ht
-    info = usm_info(head)
-    m1v = demux_usm_video(head)
-    if not m1v:
-        raise ValueError(f"No @SFV video stream found in '{pattern}'")
+    fpath, base_off, sz, compressed = src
+    if compressed:
+        ht = _read_pattern_movie_head_tail(game_dir, sider_dir, pattern, max_head=12 << 20)
+        if not ht:
+            raise FileNotFoundError(f"Video (.usm) not found for pattern '{pattern}'")
+        head = ht[0]
+        info = usm_info(head)
+        m1v = demux_usm_video(head)
+        frames: list[tuple[int, Image.Image]] = []
+        with av.open(io.BytesIO(m1v), format="mpegvideo") as ct:
+            for idx, fr in enumerate(ct.decode(video=0)):
+                if idx % 60 == 0:
+                    frames.append((idx, fr.to_image()))
+                    if len(frames) >= max_frames:
+                        break
+        if not frames:
+            raise ValueError(f"Could not decode any video frame for '{pattern}'")
+        return frames, info
 
-    step = max(1, step_secs * 30)
-    frames: list[Image.Image] = []
-    with av.open(io.BytesIO(m1v), format="mpegvideo") as container:
-        for idx, fr in enumerate(container.decode(video=0)):
-            if idx % step == 0:
-                frames.append(fr.to_image())
-                if len(frames) >= max_frames:
-                    break
+    frames = []
+    with open(fpath, "rb") as fh:
+        fh.seek(base_off)
+        head = fh.read(min(sz, 1 << 20))
+        info = usm_info(head)
+        chunks = _usm_chunks(head)
+        seek_ch = next((c for c in chunks if c.sig == b"@SFV" and c.typ == 3), None)
+
+        if seek_ch is not None:
+            tbl = _UtfTable.parse(seek_ch.payload)
+            nrows = struct.unpack_from(">I", tbl.body, 20)[0]
+            if nrows > 0:
+                n_pick = min(max_frames, nrows)
+                indices = (
+                    [0]
+                    if n_pick == 1
+                    else sorted({round(i * (nrows - 1) / (n_pick - 1)) for i in range(n_pick)})
+                )
+                for row in indices:
+                    bo = tbl.get(row, "ofs_byte")
+                    fi = tbl.get(row, "ofs_frmid")
+                    if bo >= sz:
+                        continue
+                    fh.seek(base_off + bo)
+                    blk = fh.read(min(256 * 1024, sz - bo))
+                    m1v = demux_usm_video(blk)
+                    if not m1v:
+                        continue
+                    try:
+                        with av.open(io.BytesIO(m1v), format="mpegvideo") as ct:
+                            for fr in ct.decode(video=0):
+                                frames.append((fi, fr.to_image()))
+                                break
+                    except Exception:
+                        continue
+
+        # Fallback if seek table was absent or yielded nothing
+        if not frames:
+            fh.seek(base_off)
+            head2 = fh.read(min(sz, 8 << 20))
+            m1v = demux_usm_video(head2)
+            with av.open(io.BytesIO(m1v), format="mpegvideo") as ct:
+                for idx, fr in enumerate(ct.decode(video=0)):
+                    if idx % 60 == 0:
+                        frames.append((idx, fr.to_image()))
+                        if len(frames) >= max_frames:
+                            break
+
     if not frames:
         raise ValueError(f"Could not decode any video frame for '{pattern}'")
     return frames, info
