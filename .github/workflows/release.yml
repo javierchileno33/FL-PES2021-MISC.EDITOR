@@ -50,6 +50,7 @@ jobs:
           python -m PyInstaller --noconfirm --onefile --windowed
           --icon flotpe/icon.ico
           --add-data "flotpe/icon.png;flotpe"
+          --collect-binaries cridecoder
           --name "EZ.MISC.EDITOR.${{ steps.v.outputs.ver }}"
           run_flotpe.py
 

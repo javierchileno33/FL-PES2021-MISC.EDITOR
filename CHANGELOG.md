@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.28
+- **New Callnames tab: see and change the name the commentator says for each player.** Pick the commentary language (found from `Data\\dt41_<lang>_all.cpk`, Argentine first) and a team: every player shows his callname (`Player.bin` +0x04, 0 = his own id), the name it says and whether the commentator has audio for it (red = he says nothing). On the right, type a name or id to search all callnames with audio (the game's own edit list `EditPlayerName_<LANG>.bin` plus every player id that has audio), press **Play** to hear it and **Assign** (or double-click) to give it to the selected player. **Auto-match team / league** gives every player without audio the callname of his surname when it exists. *Use his own name (0)* undoes it. Written with *Save All* (livecpk and EDIT00000000). Audio preview decodes the game's CRI HCA clips with `cridecoder` (MIT).
+
 ## 0.1.27
 - **eFootball PES 2021 support (beta).** The game folder can now be a plain PES 2021 (it is recognised by `PES2021.exe`): Sider is looked for next to the exe (no `SiderAddons`) and the output goes to `livecpk\\FLOTPE`, registered in `sider.ini`. New *Use PES 2021* button (finds the Steam install and the newest `EDIT00000000` of `Documents\\KONAMI\\eFootball PES 2021 SEASON UPDATE`); FL 2027 is still detected first. Checked on the real PES 2021 tables (663 teams, 17,782 players). Not yet verified in game: Daily Updater, Stealer, Minifaces. Install Sider with EZ EDITOR 0.1.6+ first.
 

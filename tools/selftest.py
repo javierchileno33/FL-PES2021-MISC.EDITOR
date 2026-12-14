@@ -366,6 +366,35 @@ def test_real_fl2027_readonly():
     )
 
 
+def test_callnames():
+    import struct
+    from flotpe.core import callnames as cn
+    rows = [("AG_A1_P0_R056314", "ABAN"), ("AG_A1_P0_R007511", "MESSI"), ("AG_A1_P0_R000725", "GONZÁLEZ")]
+    hdr = bytearray(0x90)
+    hdr[:4] = b"SEPD"
+    struct.pack_into("<I", hdr, 0x10, len(rows))
+    body = b"".join(c.encode().ljust(32, b"\0") + n.encode().ljust(64, b"\0") for c, n in rows)
+    names = cn.parse_sepd(bytes(hdr) + body)
+    assert names[0][:2] == (56314, "ABAN") and names[2][1] == "GONZÁLEZ", names
+    assert cn.norm("Yasuhito Endō") == "YASUHITO ENDO"
+
+    class Com:
+        cues = {56314: [], 7511: [], 725: []}
+        def has_audio(self, c):
+            return c in self.cues
+    Com.names = names
+    p = PlayerRecord.from_bytes(bytearray(312))
+    p.id = 99999
+    p.names = ["Matías González", "GONZALEZ", "GONZALEZ", "Matías González"]
+    idx = cn.build_index(Com(), {})
+    assert cn.suggest(p, idx) == 725
+    assert cn.get_callname(p) == 0 and cn.effective_id(p) == 99999
+    cn.set_callname(p, 725)
+    assert cn.get_callname(p) == 725 and cn.effective_id(p) == 725
+    assert struct.unpack_from("<I", p.to_bytes(), 4)[0] == 725
+    print("[OK] callnames list, auto-match and Player.bin +0x04")
+
+
 if __name__ == "__main__":
     test_ftex_roundtrip()
     test_miniface()
@@ -376,6 +405,7 @@ if __name__ == "__main__":
     test_xi_and_bench()
     test_lineup_positions_nations()
     test_daily_and_callname()
+    test_callnames()
     test_uniparam_kit_registration()
     test_gui_offscreen()
     if "--real" in sys.argv:
