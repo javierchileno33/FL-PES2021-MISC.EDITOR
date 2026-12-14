@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSpinBox,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
 from ..core.pesdb import POS_NAMES
 from . import daily_sources as ds
 from . import daily_updater as du
+from ..searchable import make_searchable
 
 
 class TacticalPitchWidget(QWidget):
@@ -409,6 +411,35 @@ class DailyTab(QWidget):
         top_bar.addWidget(self.cb_stats)
         top_bar.addStretch(1)
 
+        # Division level: keep each club's ratings realistic for the division it plays in
+        level_bar = QHBoxLayout()
+        self.cb_fit = QCheckBox("Fit ratings to the club's division")
+        self.cb_fit.setChecked(True)
+        level_tip = (
+            "The stars a club gets in the game come from its best 11 players. FL rates many lower-division "
+            "players like top-flight ones, so after the update every player of the club is moved by the same "
+            "amount until the club's level (average of its best 11) falls between the weakest and the strongest "
+            "club of its league.\n"
+            "Level as: 'Own league' compares with the club's own league. For a club with no league in the game "
+            "(e.g. a third-tier club), pick a league and how many divisions below it the club plays "
+            f"(about {du.DIVISION_GAP} OVR per division). The choice is remembered per club."
+        )
+        self.cb_fit.setToolTip(level_tip)
+        self.level_cb = QComboBox()
+        self.level_cb.setToolTip(level_tip)
+        self.level_cb.setMinimumWidth(240)
+        make_searchable(self.level_cb)
+        self.level_below = QSpinBox()
+        self.level_below.setRange(0, 4)
+        self.level_below.setSuffix(" division(s) below")
+        self.level_below.setToolTip(level_tip)
+        level_bar.addWidget(self.cb_fit)
+        level_bar.addSpacing(12)
+        level_bar.addWidget(QLabel("Level as:"))
+        level_bar.addWidget(self.level_cb)
+        level_bar.addWidget(self.level_below)
+        level_bar.addStretch(1)
+
         # Left panel: League [Auto][Manual] + Per-club table [✓][Club][Auto][Manual]
         left = QWidget()
         lv = QVBoxLayout(left)
@@ -522,6 +553,7 @@ class DailyTab(QWidget):
 
         root = QVBoxLayout(self)
         root.addLayout(top_bar)
+        root.addLayout(level_bar)
         root.addWidget(sp, 1)
 
     def on_session_loaded(self) -> None:
@@ -529,6 +561,7 @@ class DailyTab(QWidget):
         self._saved_links = ds.load_links()
         self._build_league_groups()
         self._fill_league_combo()
+        self._fill_level_combo()
         self._update_checked_ui()
 
     def _build_league_groups(self) -> None:
@@ -575,6 +608,33 @@ class DailyTab(QWidget):
             self._league_groups.append(("other", f"Other Clubs / Unassigned ({len(others)})", others))
         all_tids = sorted(db.teams.keys(), key=lambda tid: db.teams[tid].name.lower())
         self._league_groups.append(("all", f"All Teams ({len(all_tids)})", all_tids))
+
+    def _fill_level_combo(self) -> None:
+        self.level_cb.clear()
+        self.level_cb.addItem("Own league (auto)", None)
+        sess = self.win.session
+        if not sess:
+            return
+        db = sess.db
+        leagues = [c for c in db.competitions.values() if c.is_league and db.comp_teams.get(c.id)]
+        for c in sorted(leagues, key=lambda c: (c.display_name("es") or c.code).lower()):
+            self.level_cb.addItem(f"{c.display_name('es') or c.code} ({c.id})", c.id)
+
+    def _level_args(self, tid: int) -> dict:
+        """build_daily_plan arguments for the division level of a club (remembered per club)."""
+        if not self.cb_fit.isChecked():
+            return {"fit_level": False}
+        ref = self.level_cb.currentData()
+        below = self.level_below.value()
+        if ref is not None:
+            du.save_level_ref(tid, ref, below)
+            return {"level_ref": ref, "level_below": below}
+        saved = du.load_level_refs().get(str(tid))
+        db = self.win.session.db
+        own = db.team_comp.get(tid)
+        if saved and (own is None or du.division_range(db, tid) is None):
+            return {"level_ref": saved.get("ref"), "level_below": int(saved.get("below", 0))}
+        return {}
 
     def _fill_league_combo(self) -> None:
         q = self.league_filter.text().strip().lower()
@@ -835,7 +895,7 @@ class DailyTab(QWidget):
             QMessageBox.critical(self, "Manual Link Error", str(exc))
 
     def _show_club_plan(self, tid: int, team_name: str, sq: ds.LiveSquad) -> None:
-        self.plan = du.build_daily_plan(self.win.session, tid, sq)
+        self.plan = du.build_daily_plan(self.win.session, tid, sq, **self._level_args(tid))
         self.pitch.set_plan(self.plan)
         self.preview_lbl.setText(
             f"Preview: {team_name} ({tid}) — {len(self.plan.rows)} players from {self.plan.source_name} ({self.plan.formation})"
@@ -856,6 +916,7 @@ class DailyTab(QWidget):
         self.table.resizeColumnsToContents()
         self.log.setPlainText(
             f"Loaded {len(self.plan.rows)} players for {team_name} ({self.plan.source_name}, {self.plan.formation})."
+            + (f"\n{self.plan.level_note}" if self.plan.level_note else "")
             + "".join("\n[WARN] " + w for w in self.plan.warnings)
         )
         self.win.set_status(f"Dry-run ready for {team_name}.")
@@ -959,7 +1020,7 @@ class DailyTab(QWidget):
                 if sq is None or not (getattr(sq, "members", None) or getattr(sq, "players", None)):
                     logs.append(f"[SKIP] {tname} ({tid}): no live squad found (use Manual link).")
                     continue
-                plan = du.build_daily_plan(sess, tid, sq, claimed_pids=claimed)
+                plan = du.build_daily_plan(sess, tid, sq, claimed_pids=claimed, **self._level_args(tid))
                 for row in plan.rows:
                     if row.target_pid is not None:
                         claimed.add(row.target_pid)

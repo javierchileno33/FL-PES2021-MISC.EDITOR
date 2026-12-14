@@ -1,6 +1,8 @@
 """FL 2027 Daily Updater engine: maps LiveSquad (FotMob/Transfermarkt/AI) natively to FL 2027 pesdb & EDIT00000000."""
 
 from dataclasses import dataclass, field, replace
+import json
+import os
 import re
 import struct
 import unicodedata
@@ -302,6 +304,95 @@ class DailyPlan:
     rows: list[DailyRow] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     formation_slots: list | None = None  # written to the team's tactics when the XI came from a real lineup
+    level_shift: int = 0  # added to every ability so the club's level fits its division
+    level_note: str = ""
+
+
+# ------------------------------------------------------------------ Division level
+# The stars the game shows for a club follow its squad: the average overall of its 11 best players.
+# FL rates many lower-division players like top-flight ones, so a matched squad can come out far
+# too strong (Atletico Colina, Chilean third tier: 74.4, above almost all of Primera B).
+# Measured on FL 2027 (2026-12-14): Primera 76.0-78.1 (avg 77.1), Primera B 71.4-74.6 (avg 73.1).
+DIVISION_GAP = 4  # OVR points between two consecutive divisions
+
+
+def _level_refs_path() -> str:
+    from .daily_sources import _data_dir
+    return os.path.join(_data_dir(), "division_levels.json")
+
+
+def load_level_refs() -> dict:
+    """{team_id: {"ref": comp_id, "below": n}} chosen in 'Level as' for clubs with no league."""
+    try:
+        with open(_level_refs_path(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_level_ref(team_id: int, ref: int, below: int) -> None:
+    refs = load_level_refs()
+    refs[str(team_id)] = {"ref": int(ref), "below": int(below)}
+    try:
+        with open(_level_refs_path(), "w", encoding="utf-8") as f:
+            json.dump(refs, f, indent=2)
+    except OSError:
+        pass
+
+
+def team_level(db, team_id: int) -> float:
+    """Average overall of the club's 11 best players."""
+    ovrs = sorted((db.players[a.player_id].overall() for a in db.team_squads.get(team_id, [])
+                   if a.player_id in db.players), reverse=True)[:11]
+    return sum(ovrs) / len(ovrs) if ovrs else 0.0
+
+
+def division_range(db, team_id: int, ref_comp: int | None = None, below: int = 0):
+    """`(low, high, label)` a club's level should stay in, from the other clubs of a league.
+
+    `ref_comp` None = the club's own league. `below` = divisions under that league (DIVISION_GAP each).
+    Returns None when there is no league with other clubs to compare with.
+    """
+    cid = ref_comp if ref_comp is not None else db.team_comp.get(team_id)
+    comp = db.competitions.get(cid) if cid is not None else None
+    if comp is None or not comp.is_league:
+        return None
+    levels = [team_level(db, t) for t in db.comp_teams.get(cid, []) if t != team_id and t in db.teams]
+    levels = [lv for lv in levels if lv > 0]
+    if len(levels) < 3:
+        return None
+    gap = DIVISION_GAP * max(0, below)
+    name = comp.display_name("en") or comp.code
+    label = name + (f", {below} division(s) below" if below else "")
+    # A club placed under a league (no real league of its own) is capped at that division's average,
+    # not at its strongest club: nothing in the game tells how good it is inside its division.
+    high = max(levels) if not below else sum(levels) / len(levels)
+    return min(levels) - gap, high - gap, label
+
+
+def _plan_level(rows) -> float:
+    ovrs = sorted((r.est_ovr for r in rows), reverse=True)[:11]
+    return sum(ovrs) / len(ovrs) if ovrs else 0.0
+
+
+def fit_plan_to_division(db, plan: "DailyPlan", ref_comp: int | None = None, below: int = 0) -> None:
+    """Shift the plan's ratings so the club's level (best-11 average) lands inside its division's range."""
+    rng = division_range(db, plan.team_id, ref_comp, below)
+    if rng is None:
+        plan.level_note = "Ratings kept as they are: the club has no league to compare with (pick one in 'Level as')."
+        return
+    low, high, label = rng
+    level = _plan_level(plan.rows)
+    target = min(max(level, low), high)
+    shift = int(round(target - level))
+    if shift == 0:
+        plan.level_note = f"Level {level:.1f} fits {label} ({low:.1f}-{high:.1f})."
+        return
+    for r in plan.rows:
+        r.est_ovr = max(40, min(99, r.est_ovr + shift))
+    plan.level_shift = shift
+    plan.level_note = (f"Level {level:.1f} -> {_plan_level(plan.rows):.1f} to fit {label} "
+                       f"({low:.1f}-{high:.1f}): every player {shift:+d} OVR.")
 
 
 def _fuzzy_member(sn: str, members: list, seen: set[str]):
@@ -334,6 +425,9 @@ def build_daily_plan(
     team_id: int,
     live_squad: LiveSquad,
     claimed_pids: set[int] | None = None,
+    level_ref: int | None = None,
+    level_below: int = 0,
+    fit_level: bool = True,
 ) -> DailyPlan:
     db = session.db
     team = db.teams[team_id]
@@ -503,6 +597,8 @@ def build_daily_plan(
             status=status,
             target_label=lbl,
         ))
+    if fit_level:
+        fit_plan_to_division(db, plan, level_ref, level_below)
     return plan
 
 
@@ -546,6 +642,10 @@ def apply_daily_plan(
             if row.status == "matched":
                 matched += 1
                 write_full = update_existing_stats
+                if not write_full and plan.level_shift:
+                    # keep the player's own profile, moved to the division's level
+                    prec.abilities = [max(40, min(99, v + plan.level_shift)) for v in prec.abilities]
+                    session.mark_player_modified(pid)
             else:
                 reused += 1
                 write_full = True
@@ -615,6 +715,8 @@ def apply_daily_plan(
         + formation_note
         + (f" Nationality set for {nat_fixed} player(s)." if nat_fixed else "")
     ]
+    if plan.level_note:
+        log.append(plan.level_note)
     if no_nation:
         log.append("[WARN] Countries not found in the game's national teams (nationality left as it was): "
                    + ", ".join(sorted(no_nation)))
