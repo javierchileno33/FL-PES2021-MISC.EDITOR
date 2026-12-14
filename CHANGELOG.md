@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.33
+- **New Adboards tab: browse and assign LED adboards (`bill` patterns) to any competition (`comp_id`) or home club (`team_id`).** Reads all available patterns from `Data\\dt90_x64.cpk` (game defaults) and active Sider `livecpk` roots (adboard packs and PES KitLab `KitCreator`), parses `common/bg/model/bg/bill/config/config.xml` safely (ignoring `//` and `###` comments), and writes overrides to `livecpk\\FLOTPE\\common\\bg\\model\\bg\\bill\\config\\config.xml` with *Save adboards* or *Save All* without touching game CPKs or packs. Rules are placed both at the top and bottom of `<bill>` keeping club priority over competition, with *Use competition's adboard* (suppresses a base club rule), *Restore original*, and optional first-frame `.usm` preview when `ffmpeg` is available.
+
 ## 0.1.32
 - **Daily Updater: new rating model, calibrated on EA FC 26.** Players that the game does not have (or free agents reused for them) used to get `0.55 x squad average + 0.45 x a value bracket`, so a 200 M player and a 80 M one came out the same and nobody passed ~88. Now:
   1. The Transfermarkt market value gives a FIFA-scale overall (log scale: 0.1 M = 58, 1 M = 68, 10 M = 78, 70 M = 87, 200 M = 91, for a 24-28 year old), plus up to +6 for players over 28 (Kane 32 at 65 M = 90) and +2.5 for keepers. The FotMob season rating, when there is one, adds or takes up to 4 (3 per point from 7.0). Checked against 33 EA FC 26 ratings sent by Javier (Mbappé, Haaland, Kane, Pedri, Rodri, Van Dijk, Courtois...): mean error about 1.5.

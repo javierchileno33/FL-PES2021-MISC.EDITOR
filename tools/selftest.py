@@ -431,6 +431,54 @@ def test_chants():
     print("[OK] ChantList.bin read / give chants / rebuild")
 
 
+def test_adboards():
+    from flotpe.core import adboards as ab
+    d = tempfile.mkdtemp()
+    sider = os.path.join(d, "SiderAddons")
+    os.makedirs(os.path.join(sider, "livecpk", "PackAd", "common", "bg", "model", "bg", "bill", "p_custom", "movie"))
+    os.makedirs(os.path.join(sider, "livecpk", "PackAd", "common", "bg", "model", "bg", "bill", "config"))
+    with open(os.path.join(sider, "sider.ini"), "w", encoding="utf-8") as fh:
+        fh.write('cpk.root = ".\\livecpk\\FLOTPE"\ncpk.root = ".\\livecpk\\PackAd"\n')
+    base_xml = (
+        "<bill>\r\n"
+        "// base comment\r\n"
+        '  <condition stid="-1" compeid="9" hometeamid="-1" teamexclusion="-1" language="-1" region="-1" title="-1" pattern="p_engpremierleague" />\r\n'
+        '  <condition stid="-1" compeid="-1" hometeamid="101" teamexclusion="0" language="-1" region="-1" title="-1" pattern="p_arsenal" />\r\n'
+        '  <condition stid="-1" compeid="-1" hometeamid="102" teamexclusion="0" language="-1" region="-1" title="-1" pattern="p_chelsea" />\r\n'
+        '  <condition stid="-1" compeid="-1" hometeamid="-1" teamexclusion="-1" language="-1" region="-1" title="-1" pattern="p_global" />\r\n'
+        "</bill>\r\n"
+    )
+    with open(os.path.join(sider, "livecpk", "PackAd", "common", "bg", "model", "bg", "bill", "config", "config.xml"), "w", encoding="utf-8") as fh:
+        fh.write(base_xml)
+
+    data = ab.load_adboards(d, sider)
+    assert "p_custom" in data.patterns and data.patterns["p_custom"].source == "pack"
+    assert data.effective_comp(9) == "p_engpremierleague"
+    assert data.effective_team(101) == "p_arsenal"
+
+    data.own_comps[23] = "p_custom"
+    data.generic_teams.add(102)
+    out_p = ab.save_adboards(sider, data, backup_root=None)
+    assert os.path.isfile(out_p)
+    saved_xml = open(out_p, encoding="utf-8").read()
+    pats = [c.pattern for c in ab.parse_config(saved_xml)]
+    assert "p_chelsea" not in pats and pats[0] == "p_arsenal" and pats[-1] == "p_arsenal"
+    assert "p_custom" in pats
+
+    reloaded = ab.load_adboards(d, sider)
+    assert reloaded.own_comps == {23: "p_custom"}
+    assert reloaded.generic_teams == {102}
+    assert reloaded.effective_comp(23) == "p_custom"
+    assert reloaded.effective_team(102) == ""
+
+    # Clearing all overrides removes FLOTPE config.xml cleanly
+    reloaded.own_comps.clear()
+    reloaded.generic_teams.clear()
+    assert ab.save_adboards(sider, reloaded, backup_root=None) == ""
+    assert not os.path.exists(out_p)
+    print("[OK] adboards discovery / merge_config / save / reset")
+
+
 if __name__ == "__main__":
     test_ftex_roundtrip()
     test_miniface()
@@ -443,6 +491,7 @@ if __name__ == "__main__":
     test_daily_and_callname()
     test_callnames()
     test_chants()
+    test_adboards()
     test_uniparam_kit_registration()
     test_gui_offscreen()
     if "--real" in sys.argv:
