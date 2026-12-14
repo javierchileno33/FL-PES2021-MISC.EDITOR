@@ -476,7 +476,11 @@ def test_adboards():
     reloaded.generic_teams.clear()
     assert ab.save_adboards(sider, reloaded, backup_root=None) == ""
     assert not os.path.exists(out_p)
-    print("[OK] adboards discovery / merge_config / save / reset")
+    # PyAV MPEG-1 encode + frame splitter check
+    m1v = ab.encode_images_to_m1v([(Image.new("RGB", (256, 32), (10, 120, 40)), 1.0)], 256, 32)
+    frs = ab._split_m1v_frames(m1v)
+    assert len(frs) == 30, len(frs)
+    print("[OK] adboards discovery / merge_config / save / reset / PyAV m1v")
 
 
 if __name__ == "__main__":

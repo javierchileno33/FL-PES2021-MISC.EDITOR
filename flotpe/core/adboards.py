@@ -1,27 +1,29 @@
-"""Adboards (LED boards / 'bill') discovery, config.xml parsing and safe livecpk merging.
+"""Adboards (LED boards / 'bill') discovery, config.xml parsing, USM preview/muxing and custom injector.
 
 Reads available adboard patterns from Sider `cpk.root` folders and `Data/dt90_x64.cpk`,
 parses `common/bg/model/bg/bill/config/config.xml` (which uses `//` comments and
-`<condition ... />` lines), and writes user overrides to
-`SiderAddons/livecpk/FLOTPE/common/bg/model/bg/bill/config/config.xml` without touching
-the game's CPKs or any installed adboard pack.
+`<condition ... />` lines), decodes/encodes CRI USM MPEG-1 videos in memory via PyAV,
+and writes user overrides + custom patterns to `SiderAddons/livecpk/FLOTPE/...` without
+touching the game's CPKs or any installed adboard pack.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import io
 import os
 import re
-import shutil
 import struct
-import subprocess
-import tempfile
+
+from PIL import Image
 
 from . import backup
 from .cpk import Cpk
 from .session import BACKUP_DIR, LIVECPK_ROOT_NAME, ensure_sider_livecpk_root
 
 BILL_REL = "common/bg/model/bg/bill"
+MODELS_REL = "Asset/model/bg/common/bill"
+HIT_REL = "common/render/model/bg/hit/bill"
 CONFIG_REL = f"{BILL_REL}/config/config.xml"
 BEGIN_MARK = "// FLOTPE begin"
 END_MARK = "// FLOTPE end"
@@ -45,7 +47,7 @@ class AbCond:
 @dataclass
 class AbPattern:
     name: str
-    source: str  # "game" | "pack" | "kitlab"
+    source: str  # "game" | "pack" | "kitlab" | "custom"
     root: str = ""  # filesystem livecpk root, or "" if inside dt90_x64.cpk
     conds: list[AbCond] = field(default_factory=list)
 
@@ -87,9 +89,7 @@ def read_sider_roots(sider_dir: str) -> list[str]:
                 s = line.strip()
                 if not s or s.startswith(";"):
                     continue
-                if not s.lower().startswith("cpk.root"):
-                    continue
-                if "=" not in s:
+                if not s.lower().startswith("cpk.root") or "=" not in s:
                     continue
                 val = s.split("=", 1)[1].strip()
                 if ";" in val:
@@ -200,7 +200,6 @@ def merge_config(base_xml: str, rules: list[AbCond], generic_teams: set[int] | N
     generic = set(generic_teams or ())
     clean_base = strip_own_blocks(base_xml)
 
-    # Filter out base rules for clubs explicitly reset back to their competition's adboard
     filtered_lines: list[str] = []
     base_club_lines: list[str] = []
     ours_teams = {r.hometeamid for r in rules if r.hometeamid >= 0}
@@ -217,7 +216,6 @@ def merge_config(base_xml: str, rules: list[AbCond], generic_teams: set[int] | N
     clubs = [_cond_line(r) for r in rules if r.hometeamid >= 0]
     comps = [_cond_line(r) for r in rules if r.hometeamid < 0]
 
-    # When we override a competition, preserve existing base club rules on the club side
     clubs_top = list(clubs)
     clubs_bot = list(clubs)
     if comps and base_club_lines:
@@ -281,12 +279,17 @@ def load_adboards(game_dir: str, sider_dir: str, own_root_name: str = LIVECPK_RO
                     if name and name.lower() != "config":
                         patterns[name] = AbPattern(name=name, source="game", root="")
 
-    # Scan livecpk roots in reverse priority so higher-priority roots win on source/root
-    for r in reversed(roots):
+    scan_roots = list(reversed(roots))
+    if own_root and os.path.isdir(own_root) and all(os.path.normcase(r) != os.path.normcase(own_root) for r in scan_roots):
+        scan_roots.append(own_root)
+
+    for r in scan_roots:
         bill_dir = os.path.join(r, *BILL_REL.split("/"))
         if not os.path.isdir(bill_dir):
             continue
-        is_kitlab = os.path.basename(os.path.normpath(r)).lower() == "kitcreator"
+        rname = os.path.basename(os.path.normpath(r)).lower()
+        is_kitlab = rname == "kitcreator"
+        is_own = rname == own_root_name.lower()
         try:
             entries = os.listdir(bill_dir)
         except OSError:
@@ -298,10 +301,14 @@ def load_adboards(game_dir: str, sider_dir: str, own_root_name: str = LIVECPK_RO
             if not os.path.isdir(pdir):
                 continue
             if os.path.isdir(os.path.join(pdir, "movie")) or os.path.isfile(os.path.join(pdir, f"{name}_df.xml")):
-                src = "kitlab" if (is_kitlab or name.startswith("kc_")) else "pack"
+                if is_own:
+                    src = "custom"
+                elif is_kitlab or name.startswith("kc_"):
+                    src = "kitlab"
+                else:
+                    src = "pack"
                 patterns[name] = AbPattern(name=name, source=src, root=r)
 
-    # Read base config (highest-priority root excluding our own FLOTPE root, else dt90_x64.cpk)
     base_config = ""
     config_source = ""
     for r in other_roots:
@@ -400,65 +407,286 @@ def save_adboards(
     return out_path
 
 
-# --- Optional USM preview (first video frame via @SFV demux + ffmpeg if present)
+# ==============================================================================
+# CRI USM parsing, demuxing, muxing & PyAV video codec (no external ffmpeg)
+# ==============================================================================
 
-def find_ffmpeg() -> str | None:
-    exe = shutil.which("ffmpeg")
-    if exe:
-        return exe
-    appdata = os.environ.get("APPDATA", "")
-    candidates = [
-        os.path.join(appdata, "FLKitGenerator", "kitlab", "KitCreatorData", "ffmpeg.exe"),
-        os.path.join(appdata, "FLKitGenerator", "kitlab", "KitCreatorData", "ffmpeg", "ffmpeg.exe"),
-    ]
-    for c in candidates:
-        if c and os.path.isfile(c):
-            return c
-    return None
+@dataclass
+class _UsmChunk:
+    sig: bytes
+    typ: int
+    raw: bytes
+    payload: bytes
+
+
+def _usm_chunks(data: bytes) -> list[_UsmChunk]:
+    out: list[_UsmChunk] = []
+    pos, n = 0, len(data)
+    while pos + 32 <= n:
+        sig = data[pos:pos + 4]
+        size = struct.unpack_from(">I", data, pos + 4)[0]
+        off = data[pos + 9]
+        pad = struct.unpack_from(">H", data, pos + 10)[0]
+        if size < off + pad or pos + 8 + size > n:
+            break
+        raw = data[pos:pos + 8 + size]
+        payload = data[pos + 8 + off:pos + 8 + size - pad]
+        out.append(_UsmChunk(sig=sig, typ=data[pos + 15] & 3, raw=raw, payload=payload))
+        pos += 8 + size
+    return out
 
 
 def demux_usm_video(data: bytes) -> bytes:
-    """Extract raw MPEG-1 video elementary stream from CRI USM `@SFV` chunks."""
+    """Extract raw MPEG-1 video elementary stream from CRI USM `@SFV` payload chunks."""
     out = bytearray()
-    pos, n = 0, len(data)
-    while pos + 32 <= n:
-        magic = data[pos:pos + 4]
-        if magic not in (b"CRID", b"@SFV", b"@SFA", b"@SBT", b"@CUE", b"@ALP", b"@UTF"):
-            break
-        chunk_size = struct.unpack_from(">I", data, pos + 4)[0]
-        if chunk_size < 24 or pos + 8 + chunk_size > n:
-            break
-        if magic == b"@SFV":
-            data_off = struct.unpack_from(">H", data, pos + 8)[0]
-            pad_size = struct.unpack_from(">H", data, pos + 10)[0]
-            data_type = data[pos + 15]
-            if data_type == 0:  # stream payload (not header/metadata)
-                start = pos + 8 + data_off
-                end = pos + 8 + chunk_size - pad_size
-                if start < end:
-                    out.extend(data[start:end])
-        pos += 8 + chunk_size
+    for c in _usm_chunks(data):
+        if c.sig == b"@SFV" and c.typ == 0:
+            out.extend(c.payload)
     return bytes(out)
 
 
-def _read_pattern_movie_head(game_dir: str, sider_dir: str, pattern: str, max_bytes: int = 4 << 20) -> bytes | None:
-    roots = read_sider_roots(sider_dir)
-    dt90 = _open_dt90(game_dir)
-    xml_rel = f"{BILL_REL}/{pattern}/{pattern}_df.xml"
-    xml_bytes = None
-    for r in roots:
-        p = os.path.join(r, *xml_rel.split("/"))
+class _UtfTable:
+    """Editable in-place CRI `@UTF` table (used inside CRID / @SFV headers & seek tables)."""
+
+    def __init__(self, body: bytearray):
+        self.body = body
+
+    @classmethod
+    def parse(cls, payload: bytes) -> "_UtfTable":
+        if len(payload) < 32 or payload[:4] != b"@UTF":
+            raise ValueError("Invalid @UTF table in USM")
+        n = struct.unpack_from(">I", payload, 4)[0]
+        if 8 + n > len(payload):
+            raise ValueError("Truncated @UTF table in USM")
+        return cls(bytearray(payload[8:8 + n]))
+
+    def to_bytes(self) -> bytes:
+        return b"@UTF" + struct.pack(">I", len(self.body)) + bytes(self.body)
+
+    def _cell(self, row: int, name: str) -> tuple[int, int]:
+        t = self.body
+        rows_off, str_off = struct.unpack_from(">II", t, 0)
+        ncols, row_len = struct.unpack_from(">HH", t, 16)
+        p, in_row = 24, 0
+        target = name.encode("ascii")
+        for _ in range(ncols):
+            flag = t[p]
+            at = str_off + struct.unpack_from(">I", t, p + 1)[0]
+            end = t.index(0, at)
+            col = bytes(t[at:end])
+            p += 5
+            low = flag & 0x0F
+            w = 1 if low in (0, 1) else (2 if low in (2, 3) else (8 if low in (6, 7, 0xB) else 4))
+            hi = flag & 0xF0
+            if hi == 0x30:
+                if col == target:
+                    return p, w
+                p += w
+            elif hi == 0x50:
+                if col == target:
+                    return rows_off + row * row_len + in_row, w
+                in_row += w
+        raise KeyError(f"Column {name!r} missing in @UTF table")
+
+    def get(self, row: int, name: str) -> int:
+        o, w = self._cell(row, name)
+        return int.from_bytes(self.body[o:o + w], "big")
+
+    def set(self, row: int, name: str, val: int) -> None:
+        o, w = self._cell(row, name)
+        self.body[o:o + w] = int(val).to_bytes(w, "big")
+
+    def resize(self, n: int) -> None:
+        t = self.body
+        rows_off, str_off, data_off = struct.unpack_from(">III", t, 0)
+        row_len = struct.unpack_from(">H", t, 18)[0]
+        old_nrows = struct.unpack_from(">I", t, 20)[0]
+        first = bytes(t[rows_off:rows_off + row_len])
+        old_rows = old_nrows * row_len
+        body = bytearray(t[:rows_off])
+        for _ in range(n):
+            body.extend(first)
+        new_str = len(body)
+        body.extend(t[str_off:])
+        while (len(body) + 8) % 8 != 0:
+            body.append(0)
+        struct.pack_into(">I", body, 4, new_str)
+        struct.pack_into(">I", body, 8, data_off + new_str - rows_off - old_rows)
+        struct.pack_into(">I", body, 20, n)
+        self.body = body
+
+
+def usm_info(data: bytes) -> tuple[int, int, int]:
+    """Return `(width, height, total_frames)` from a USM file's `@SFV` header chunk."""
+    for c in _usm_chunks(data):
+        if c.sig == b"@SFV" and c.typ == 1:
+            t = _UtfTable.parse(c.payload)
+            return t.get(0, "width"), t.get(0, "height"), t.get(0, "total_frames")
+    raise ValueError("USM missing @SFV video header")
+
+
+def _wrap_usm_chunk(like_raw: bytes, payload: bytes) -> bytearray:
+    pad = (32 - (32 + len(payload)) % 32) % 32
+    out = bytearray(like_raw[:32])
+    struct.pack_into(">I", out, 4, 24 + len(payload) + pad)
+    out[9] = 24
+    struct.pack_into(">H", out, 10, pad)
+    out.extend(payload)
+    out.extend(b"\x00" * pad)
+    return out
+
+
+def _split_m1v_frames(m1v: bytes) -> list[tuple[int, int, bool]]:
+    """Split an MPEG-1 elementary stream into `(start, end, is_gop_start)` per picture."""
+    out: list[tuple[int, int, bool]] = []
+    start = 0
+    pic = False
+    key = False
+    pos = 0
+    n = len(m1v)
+    while True:
+        idx = m1v.find(b"\x00\x00\x01", pos)
+        if idx < 0 or idx + 3 >= n:
+            break
+        code = m1v[idx + 3]
+        pos = idx + 3
+        if code not in (0x00, 0xB3, 0xB8):
+            continue
+        if pic:
+            out.append((start, idx, key))
+            start = idx
+            pic = False
+            key = False
+        if code == 0x00:
+            pic = True
+        else:
+            key = True
+    if pic:
+        out.append((start, n, key))
+    return out
+
+
+def usm_mux(template_head: bytes, template_tail: bytes, m1v: bytes, width: int, height: int) -> bytes:
+    """Mux a 30 fps MPEG-1 elementary stream into a valid CRI USM using a base USM shell."""
+    # Combine head chunks before the video end marker with the final @SFV end chunk from tail
+    tail_idx = template_tail.rfind(b"@SFV")
+    if tail_idx < 0:
+        raise ValueError("Template USM missing final @SFV end marker")
+    chunks = _usm_chunks(template_head)
+    shell = bytearray()
+    seen_video = False
+    for c in chunks:
+        if c.sig == b"@SFV" and c.typ == 0:
+            seen_video = True
+        if seen_video and c.typ == 2:
+            break
+        shell.extend(c.raw)
+    shell.extend(template_tail[tail_idx:])
+
+    c_list = _usm_chunks(bytes(shell))
+    crid = next((c for c in c_list if c.sig == b"CRID" and c.typ == 1), None)
+    head = next((c for c in c_list if c.sig == b"@SFV" and c.typ == 1), None)
+    seek = next((c for c in c_list if c.sig == b"@SFV" and c.typ == 3), None)
+    video = next((c for c in c_list if c.sig == b"@SFV" and c.typ == 0), None)
+    ends = [c for c in c_list if c.sig == b"@SFV" and c.typ == 2]
+    if not (crid and head and seek and video) or len(ends) != 3:
+        raise ValueError("Template USM structure is incomplete")
+
+    fr = _split_m1v_frames(m1v)
+    if not fr:
+        raise ValueError("Encoded MPEG-1 stream has no frames")
+
+    body: list[bytes] = []
+    for i, (a, b, _k) in enumerate(fr):
+        k = _wrap_usm_chunk(video.raw, m1v[a:b])
+        struct.pack_into(">I", k, 16, (i * 999) // 10)
+        body.append(bytes(k))
+
+    max_chunk = max(len(k) for k in body)
+    max_frame = max(b - a for a, b, _ in fr)
+    keys = [i for i, (_, _, k) in enumerate(fr) if k] or [0]
+
+    table = _UtfTable.parse(seek.payload)
+    table.resize(len(keys))
+    seek_chunk_len = len(_wrap_usm_chunk(seek.raw, table.to_bytes()))
+
+    start = len(crid.raw) + len(head.raw) + len(ends[0].raw) + seek_chunk_len + len(ends[1].raw)
+    at: list[int] = []
+    pos = start
+    for k in body:
+        at.append(pos)
+        pos += len(k)
+    for row, fi in enumerate(keys):
+        table.set(row, "ofs_byte", at[fi])
+        table.set(row, "ofs_frmid", fi)
+
+    total = pos + len(ends[2].raw)
+    avbps = (len(m1v) * 8 * 30000) // (1001 * len(fr))
+
+    def patch(ch: _UsmChunk, tbl: _UtfTable) -> bytes:
+        v = bytearray(ch.raw)
+        off = 8 + v[9]
+        b = tbl.to_bytes()
+        v[off:off + len(b)] = b
+        return bytes(v)
+
+    dir_tbl = _UtfTable.parse(crid.payload)
+    dir_tbl.set(0, "filesize", total)
+    dir_tbl.set(1, "filesize", len(m1v))
+    dir_tbl.set(0, "minbuf", ((max_frame * 3 // 2) + 63) // 64 * 64)
+    dir_tbl.set(1, "minbuf", max_frame)
+    dir_tbl.set(0, "avbps", avbps)
+    dir_tbl.set(1, "avbps", avbps)
+
+    hd_tbl = _UtfTable.parse(head.payload)
+    for col in ("width", "mat_width", "disp_width"):
+        hd_tbl.set(0, col, width)
+    for col in ("height", "mat_height", "disp_height"):
+        hd_tbl.set(0, col, height)
+    hd_tbl.set(0, "total_frames", len(fr))
+    hd_tbl.set(0, "metadata_size", seek_chunk_len)
+    hd_tbl.set(0, "ixsize", max_chunk)
+
+    out = bytearray()
+    out.extend(patch(crid, dir_tbl))
+    out.extend(patch(head, hd_tbl))
+    out.extend(ends[0].raw)
+    out.extend(_wrap_usm_chunk(seek.raw, table.to_bytes()))
+    out.extend(ends[1].raw)
+    for k in body:
+        out.extend(k)
+    out.extend(ends[2].raw)
+    return bytes(out)
+
+
+def _read_pattern_file(game_dir: str, sider_dir: str, rel: str, dt90: Cpk | None = None) -> bytes | None:
+    for r in read_sider_roots(sider_dir):
+        p = os.path.join(r, *rel.split("/"))
         if os.path.isfile(p):
             try:
-                xml_bytes = open(p, "rb").read()
-                break
+                return open(p, "rb").read()
             except OSError:
                 pass
-    if xml_bytes is None and dt90 is not None:
+    c = dt90 if dt90 is not None else _open_dt90(game_dir)
+    if c is not None and rel in c.files:
         try:
-            xml_bytes = dt90.read(xml_rel)
+            return c.read(rel)
         except Exception:
             pass
+    return None
+
+
+def _read_pattern_movie_head_tail(
+    game_dir: str,
+    sider_dir: str,
+    pattern: str,
+    max_head: int = 8 << 20,
+    tail_bytes: int = 4096,
+) -> tuple[bytes, bytes] | None:
+    """Fast partial read of a pattern's `.usm` (head + tail, no full 367 MB read from dt90)."""
+    roots = read_sider_roots(sider_dir)
+    dt90 = _open_dt90(game_dir)
+    xml_bytes = _read_pattern_file(game_dir, sider_dir, f"{BILL_REL}/{pattern}/{pattern}_df.xml", dt90=dt90)
 
     usm_rel = ""
     if xml_bytes:
@@ -467,58 +695,195 @@ def _read_pattern_movie_head(game_dir: str, sider_dir: str, pattern: str, max_by
             rel = m.group(1).lstrip("./").replace("\\", "/")
             usm_rel = f"{BILL_REL}/{pattern}/{rel}"
 
-    # Fallback: first .usm in movie/ folder
+    def read_fs(path: str) -> tuple[bytes, bytes]:
+        sz = os.path.getsize(path)
+        with open(path, "rb") as fh:
+            head = fh.read(min(sz, max_head))
+            fh.seek(max(0, sz - tail_bytes))
+            tail = fh.read(tail_bytes)
+        return head, tail
+
     for r in roots:
         if usm_rel:
             p = os.path.join(r, *usm_rel.split("/"))
             if os.path.isfile(p):
-                with open(p, "rb") as fh:
-                    return fh.read(max_bytes)
+                return read_fs(p)
         mdir = os.path.join(r, *BILL_REL.split("/"), pattern, "movie")
         if os.path.isdir(mdir):
             for fn in os.listdir(mdir):
                 if fn.lower().endswith(".usm"):
-                    with open(os.path.join(mdir, fn), "rb") as fh:
-                        return fh.read(max_bytes)
+                    return read_fs(os.path.join(mdir, fn))
 
     if dt90 is not None and usm_rel and usm_rel in dt90.files:
-        try:
-            return dt90.read(usm_rel)[:max_bytes]
-        except Exception:
-            pass
+        off, sz, ex = dt90.files[usm_rel]
+        if sz == ex:
+            with open(dt90.path, "rb") as fh:
+                fh.seek(off)
+                head = fh.read(min(sz, max_head))
+                fh.seek(off + max(0, sz - tail_bytes))
+                tail = fh.read(min(sz, tail_bytes))
+            return head, tail
+        raw = dt90.read(usm_rel)
+        return raw[:max_head], raw[-tail_bytes:]
     return None
 
 
-def extract_preview_png(game_dir: str, sider_dir: str, pattern: str, cache_dir: str) -> str | None:
-    """Render and cache the first frame of a pattern's USM video as PNG (requires ffmpeg)."""
-    ff = find_ffmpeg()
-    if not ff:
-        return None
-    os.makedirs(cache_dir, exist_ok=True)
-    safe = re.sub(r"[^A-Za-z0-9_.\-]", "_", pattern)
-    out_png = os.path.join(cache_dir, f"ab_{safe}.png")
-    if os.path.isfile(out_png):
-        return out_png
-    head = _read_pattern_movie_head(game_dir, sider_dir, pattern)
-    if not head:
-        return None
+def decode_preview_frames(
+    game_dir: str,
+    sider_dir: str,
+    pattern: str,
+    max_frames: int = 8,
+    step_secs: int = 2,
+) -> tuple[list[Image.Image], tuple[int, int, int]]:
+    """Decode sampled frames from a pattern's USM video in memory using PyAV."""
+    import av
+
+    ht = _read_pattern_movie_head_tail(game_dir, sider_dir, pattern, max_head=12 << 20)
+    if not ht:
+        raise FileNotFoundError(f"Video (.usm) not found for pattern '{pattern}'")
+    head, _tail = ht
+    info = usm_info(head)
     m1v = demux_usm_video(head)
     if not m1v:
-        return None
-    fd, tmp_m1v = tempfile.mkstemp(suffix=".m1v", dir=cache_dir)
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(m1v)
-        kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-        if os.name == "nt":
-            kwargs["creationflags"] = 0x08000000
-        res = subprocess.run(
-            [ff, "-hide_banner", "-loglevel", "error", "-y", "-i", tmp_m1v, "-frames:v", "1", out_png],
-            **kwargs,
-        )
-        return out_png if res.returncode == 0 and os.path.isfile(out_png) else None
-    finally:
-        try:
-            os.remove(tmp_m1v)
-        except OSError:
-            pass
+        raise ValueError(f"No @SFV video stream found in '{pattern}'")
+
+    step = max(1, step_secs * 30)
+    frames: list[Image.Image] = []
+    with av.open(io.BytesIO(m1v), format="mpegvideo") as container:
+        for idx, fr in enumerate(container.decode(video=0)):
+            if idx % step == 0:
+                frames.append(fr.to_image())
+                if len(frames) >= max_frames:
+                    break
+    if not frames:
+        raise ValueError(f"Could not decode any video frame for '{pattern}'")
+    return frames, info
+
+
+def encode_images_to_m1v(slides: list[tuple[Image.Image, float]], width: int, height: int, fps: int = 30) -> bytes:
+    """Encode one or more PIL images with durations (seconds) into a 30 fps MPEG-1 stream."""
+    import av
+
+    if not slides:
+        raise ValueError("At least one image is required")
+    buf = io.BytesIO()
+    with av.open(buf, mode="w", format="mpeg1video") as out:
+        stream = out.add_stream("mpeg1video", rate=fps)
+        ctx = stream.codec_context
+        ctx.width = width
+        ctx.height = height
+        ctx.pix_fmt = "yuv420p"
+        ctx.bit_rate = 4_000_000
+        ctx.options = {"g": "15", "bf": "0"}
+        for img, secs in slides:
+            n_frames = max(1, int(round(max(0.2, secs) * fps)))
+            rgb = img.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+            vframe = av.VideoFrame.from_image(rgb)
+            for _ in range(n_frames):
+                for pkt in stream.encode(vframe):
+                    out.mux(pkt)
+        for pkt in stream.encode():
+            out.mux(pkt)
+    return buf.getvalue()
+
+
+def encode_video_to_m1v(video_path: str, width: int, height: int, fps: int = 30, max_secs: float = 60.0) -> bytes:
+    """Transcode a user video (.mp4/.webm/.avi/...) into a 30 fps MPEG-1 stream at `width`x`height`."""
+    import av
+
+    buf = io.BytesIO()
+    max_frames = max(1, int(round(max_secs * fps)))
+    with av.open(video_path) as inp, av.open(buf, mode="w", format="mpeg1video") as out:
+        in_stream = inp.streams.video[0]
+        src_fps = float(in_stream.average_rate or fps)
+        step = max(1.0, src_fps / fps) if src_fps > fps else 1.0
+        stream = out.add_stream("mpeg1video", rate=fps)
+        ctx = stream.codec_context
+        ctx.width = width
+        ctx.height = height
+        ctx.pix_fmt = "yuv420p"
+        ctx.bit_rate = 4_000_000
+        ctx.options = {"g": "15", "bf": "0"}
+
+        written = 0
+        acc = 0.0
+        for fr in inp.decode(video=0):
+            acc += 1.0
+            if acc + 1e-6 < step:
+                continue
+            acc -= step
+            rgb = fr.to_image().convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+            vframe = av.VideoFrame.from_image(rgb)
+            for pkt in stream.encode(vframe):
+                out.mux(pkt)
+            written += 1
+            if written >= max_frames:
+                break
+        for pkt in stream.encode():
+            out.mux(pkt)
+    if written == 0:
+        raise ValueError("No video frames could be decoded from the selected file")
+    return buf.getvalue()
+
+
+def create_custom_adboard(
+    game_dir: str,
+    sider_dir: str,
+    name: str,
+    base_pattern: str,
+    m1v: bytes,
+    width: int,
+    height: int,
+    own_root_name: str = LIVECPK_ROOT_NAME,
+) -> str:
+    """Mux `m1v` into a valid `.usm` and install a complete custom pattern in `livecpk/<own_root_name>`."""
+    if not sider_dir:
+        raise ValueError("Sider folder not found for this game.")
+    name = name.strip()
+    if not name or name.lower() == "config" or not _SAFE_PAT_RE.match(name):
+        raise ValueError("Invalid pattern name. Use letters, digits, '_' or '-' (e.g. fl_chile_2027).")
+
+    ht = _read_pattern_movie_head_tail(game_dir, sider_dir, base_pattern, max_head=2 << 20)
+    if not ht:
+        raise FileNotFoundError(f"Base pattern '{base_pattern}' video (.usm) not found.")
+    usm_bytes = usm_mux(ht[0], ht[1], m1v, width, height)
+
+    dt90 = _open_dt90(game_dir)
+    df_xml = _read_pattern_file(game_dir, sider_dir, f"{BILL_REL}/{base_pattern}/{base_pattern}_df.xml", dt90=dt90)
+    if not df_xml:
+        raise FileNotFoundError(f"Base pattern '{base_pattern}' XML files not found.")
+
+    ours = os.path.join(sider_dir, "livecpk", own_root_name)
+    bill_dir = os.path.join(ours, *BILL_REL.split("/"), name)
+    movie_dir = os.path.join(bill_dir, "movie")
+    os.makedirs(movie_dir, exist_ok=True)
+
+    for suffix in ("df", "dr", "nf", "nr"):
+        raw = _read_pattern_file(game_dir, sider_dir, f"{BILL_REL}/{base_pattern}/{base_pattern}_{suffix}.xml", dt90=dt90) or df_xml
+        text = raw.decode("utf-8", errors="replace")
+        text = _MOVIE_RE.sub('<movie path="./movie/bill.usm"', text)
+        with open(os.path.join(bill_dir, f"{name}_{suffix}.xml"), "wb") as fh:
+            fh.write(text.encode("utf-8"))
+
+    with open(os.path.join(movie_dir, "bill.usm"), "wb") as fh:
+        fh.write(usm_bytes)
+
+    # Copy board models (.fpk / .fpkd) and collision (hit_billboard.*) from base_pattern
+    for ext in ("fpk", "fpkd"):
+        blob = _read_pattern_file(game_dir, sider_dir, f"{MODELS_REL}/{base_pattern}/#Win/{base_pattern}.{ext}", dt90=dt90)
+        if blob is not None:
+            mdir = os.path.join(ours, *MODELS_REL.split("/"), name, "#Win")
+            os.makedirs(mdir, exist_ok=True)
+            with open(os.path.join(mdir, f"{name}.{ext}"), "wb") as fh:
+                fh.write(blob)
+
+    for fn in ("hit_billboard.geom", "hit_billboard.hkx"):
+        blob = _read_pattern_file(game_dir, sider_dir, f"{HIT_REL}/{base_pattern}/{fn}", dt90=dt90)
+        if blob is not None:
+            hdir = os.path.join(ours, *HIT_REL.split("/"), name)
+            os.makedirs(hdir, exist_ok=True)
+            with open(os.path.join(hdir, fn), "wb") as fh:
+                fh.write(blob)
+
+    ensure_sider_livecpk_root(sider_dir, own_root_name)
+    return bill_dir

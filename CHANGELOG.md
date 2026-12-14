@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.34
+- **Adboards tab: instant in-memory preview (no external `ffmpeg` needed) + Custom Adboard Creator & Injector.**
+  - Uses `PyAV` bundled inside the `.exe` and fast partial reads from `Data\\dt90_x64.cpk` (head+tail seek, ~0.04s instead of reading full 367 MB `.usm` files).
+  - Clicking any pattern (such as `p_global`, `p_engpremierleague`, etc.) immediately shows its native resolution, duration and up to 10 sampled LED frames with a frame slider (`◀`/`▶`) plus **Export PNG template** at exact native dimensions (e.g. `1024×96`).
+  - **+ Create custom adboard…**: build a new LED adboard from 1 or more PNG/JPG/WEBP images (static or animated loop with configurable seconds per slide) or from a video (`.mp4`/`.webm`/`.avi`/`.mov`), encode to 30 fps MPEG-1, mux into a valid CRI `.usm` using the chosen base pattern's shell/models/collision, and inject directly into `livecpk\\FLOTPE`.
+
 ## 0.1.33
 - **New Adboards tab: browse and assign LED adboards (`bill` patterns) to any competition (`comp_id`) or home club (`team_id`).** Reads all available patterns from `Data\\dt90_x64.cpk` (game defaults) and active Sider `livecpk` roots (adboard packs and PES KitLab `KitCreator`), parses `common/bg/model/bg/bill/config/config.xml` safely (ignoring `//` and `###` comments), and writes overrides to `livecpk\\FLOTPE\\common\\bg\\model\\bg\\bill\\config\\config.xml` with *Save adboards* or *Save All* without touching game CPKs or packs. Rules are placed both at the top and bottom of `<bill>` keeping club priority over competition, with *Use competition's adboard* (suppresses a base club rule), *Restore original*, and optional first-frame `.usm` preview when `ffmpeg` is available.
 

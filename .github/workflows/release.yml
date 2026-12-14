@@ -51,6 +51,7 @@ jobs:
           --icon flotpe/icon.ico
           --add-data "flotpe/icon.png;flotpe"
           --collect-binaries cridecoder
+          --collect-binaries av
           --name "EZ.MISC.EDITOR.${{ steps.v.outputs.ver }}"
           run_flotpe.py
 
