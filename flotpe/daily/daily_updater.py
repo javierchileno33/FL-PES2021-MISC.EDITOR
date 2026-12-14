@@ -366,8 +366,12 @@ def division_range(db, team_id: int, ref_comp: int | None = None, below: int = 0
     label = name + (f", {below} division(s) below" if below else "")
     # A club placed under a league (no real league of its own) is capped at that division's average,
     # not at its strongest club: nothing in the game tells how good it is inside its division.
-    high = max(levels) if not below else sum(levels) / len(levels)
-    return min(levels) - gap, high - gap, label
+    if below:
+        high = sum(levels) / len(levels)
+        return min(levels) - gap, high - gap, label
+    # Own league: only a club that is a whole division off is moved (PSG is 3.5 above the rest of
+    # Ligue 1 and Bayern 3.2 above the Bundesliga in FL: they must stay as they are).
+    return min(levels) - DIVISION_GAP, max(levels) + DIVISION_GAP, label
 
 
 def _plan_level(rows) -> float:
