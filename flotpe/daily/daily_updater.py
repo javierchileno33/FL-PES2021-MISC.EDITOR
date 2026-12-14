@@ -30,35 +30,140 @@ def _surname(s: str) -> str:
     return parts[-1] if parts else ""
 
 
+# ------------------------------------------------------------------ Rating model (calibrated 2026-12-14)
+# 1) FIFA-scale overall from the Transfermarkt market value at prime age (log scale), corrected by age
+#    and, when FotMob gives it, by the season rating. Checked on 33 EA FC 26 references sent by Javier
+#    (Mbappe, Haaland, Kane, Pedri, Rodri, Van Dijk, Courtois...): mean error ~1.5.
+# 2) FIFA scale -> FL 2027 scale. FL squeezes the range: its club players average 74.9 (FIFA ~66) and
+#    the same references average 84.2 outfield (FIFA 88.8) and 90.8 keepers (FIFA 87.3).
+_VALUE_TO_FIFA = (  # (market value in M EUR, FIFA overall of a 24-28 year old)
+    (0.025, 52), (0.05, 55), (0.1, 58), (0.25, 62), (0.5, 65), (1, 68), (2, 71), (5, 75),
+    (10, 78), (20, 81), (40, 84), (70, 87), (120, 89), (200, 91),
+)
+
+
+def fifa_from_value(value_eur: float, age: int = 0, is_gk: bool = False) -> float:
+    """FIFA-scale overall a market value stands for (older players are worth less for the same level)."""
+    import math
+    v = max(value_eur / 1_000_000.0, _VALUE_TO_FIFA[0][0])
+    lv = math.log10(v)
+    ovr = _VALUE_TO_FIFA[-1][1] + (lv - math.log10(_VALUE_TO_FIFA[-1][0])) * 4
+    for (v0, o0), (v1, o1) in zip(_VALUE_TO_FIFA, _VALUE_TO_FIFA[1:]):
+        if v <= v1:
+            l0, l1 = math.log10(v0), math.log10(v1)
+            ovr = o0 + (o1 - o0) * (lv - l0) / (l1 - l0)
+            break
+    if age > 28:
+        ovr += min(6.0, 1.2 * (age - 28))  # e.g. Kane 32 at 65M = 90, Van Dijk 34 at 20M = 88
+    if is_gk:
+        ovr += 2.5  # keepers are cheaper than outfielders of the same level (Courtois 20M = 90)
+    return ovr
+
+
+def fifa_to_fl(fifa: float, is_gk: bool = False) -> float:
+    """FIFA overall -> FL 2027 overall (as the editor computes it)."""
+    if is_gk:
+        return 78.0 + 0.6 * (fifa - 66.0)
+    return 74.9 + 0.40 * (fifa - 66.0)
+
+
 def estimate_ovr(lp: LivePlayer, team_avg_ovr: int = 72) -> int:
-    """Estimate a realistic FL 2027 OVR (55..92) from FotMob rating / transfer value / team tier."""
-    base = team_avg_ovr
-    if lp.rating and lp.rating > 4.5:
-        base = int(round(base + (lp.rating - 6.8) * 6.0))
+    """Estimate a realistic FL 2027 OVR from the Transfermarkt value, age and FotMob rating."""
+    is_gk = lp.position.upper() == "GK"
     if lp.transfer_value and lp.transfer_value > 0:
-        mv_m = lp.transfer_value / 1_000_000.0
-        if mv_m >= 80:
-            val_ovr = 87
-        elif mv_m >= 40:
-            val_ovr = 83
-        elif mv_m >= 15:
-            val_ovr = 79
-        elif mv_m >= 5:
-            val_ovr = 75
-        elif mv_m >= 1.5:
-            val_ovr = 71
-        else:
-            val_ovr = 66
-        base = int(round(0.55 * base + 0.45 * val_ovr))
-    # Spread players around the team average when the source gives no rating/value
-    # (lower leagues): playing time, output and age, plus a tiny stable per-name offset.
-    if not (lp.rating and lp.rating > 4.5) and not lp.transfer_value:
+        fifa = fifa_from_value(lp.transfer_value, lp.age, is_gk)
+        if lp.rating and lp.rating > 4.5:
+            # FotMob season rating: ~7.0 is a regular starter; each point is worth ~3 FIFA points
+            fifa += max(-4.0, min(4.0, (lp.rating - 7.0) * 3.0))
+        base = int(round(fifa_to_fl(fifa, is_gk)))
+    elif lp.rating and lp.rating > 4.5:
+        base = int(round(team_avg_ovr + max(-4.0, min(4.0, (lp.rating - 7.0) * 2.5))))
+    else:
+        base = team_avg_ovr
+        # Spread players around the team average when the source gives no rating/value
+        # (lower leagues): playing time, output and age, plus a tiny stable per-name offset.
         base += min(4, lp.starts + lp.appearances // 5)
         base += min(3, (lp.goals + lp.assists) // 3)
         if lp.age:
             base += 1 if 22 <= lp.age <= 31 else (-3 if lp.age < 19 else (-1 if lp.age < 22 else -1))
         base += (zlib.crc32(_norm(lp.name).encode()) % 5) - 2
-    return max(55, min(92, base))
+    return max(55, min(95, base))
+
+
+# ------------------------------------------------------------------ Ability profiles
+# A new player copies the ability profile of a real FL player with the same registered position,
+# a similar level and height (and age, when known), moved up or down to the wanted overall. So a
+# 1.70 m winger gets a winger's speed and dribbling and a 1.90 m centre-back gets heading and jump,
+# in the proportions FL itself uses, instead of the same flat numbers for everybody.
+_DONORS: dict = {}
+
+
+def _donor_index(db):
+    key = id(db)
+    idx = _DONORS.get(key)
+    if idx is not None and idx[0] == len(db.players):
+        return idx[1]
+    by_pos: dict[int, list] = {}
+    seen: set[int] = set()
+    for tid, sq in db.team_squads.items():
+        if tid < 100:
+            continue
+        for a in sq:
+            pid = a.player_id
+            if pid in seen or pid not in db.players:
+                continue
+            seen.add(pid)
+            p = db.players[pid]
+            by_pos.setdefault(p.reg_pos, []).append((p.overall(), p.height, p.age, pid))
+    _DONORS.clear()
+    _DONORS[key] = (len(db.players), by_pos)
+    return by_pos
+
+
+def _shift_to_ovr(rec, abil: list[int], ovr: int) -> list[int]:
+    """Move all abilities by the same amount until rec.overall() == ovr (rec is used as a scratch record)."""
+    saved = rec.abil
+    best = abil
+    best_err = 99
+    for _ in range(6):
+        rec.abil = best
+        err = ovr - rec.overall()
+        if abs(err) < best_err:
+            best_err = abs(err)
+            out = best
+        if err == 0:
+            break
+        best = [max(40, min(99, v + err)) for v in best]
+    rec.abil = saved
+    return out
+
+
+def synth_abilities(db, pos_idx: int, ovr: int, height: int = 0, age: int = 0, name: str = "") -> list[int]:
+    """25 abilities for a new player: a real FL profile of the same position, level and build."""
+    try:
+        cands = _donor_index(db).get(pos_idx, [])
+    except Exception:
+        cands = []
+    if not cands:
+        return synth_fl27_abilities(pos_idx, ovr)
+
+    def score(c):
+        c_ovr, c_h, c_age, _pid = c
+        sc = abs(c_ovr - ovr) * 2.0
+        if height:
+            sc += abs(c_h - height) / 3.0
+        if age:
+            sc += abs(c_age - age) / 4.0
+        return sc
+
+    pool = sorted(cands, key=score)[:12]
+    pick = pool[zlib.crc32(_norm(name).encode()) % len(pool)] if name else pool[0]
+    donor = db.players[pick[3]]
+    abil = list(donor.abil)
+    if pos_idx != 0:
+        for i in range(20, 25):  # outfield players keep the minimum goalkeeping
+            abil[i] = 40
+    return _shift_to_ovr(donor, abil, ovr)
 
 
 def synth_fl27_abilities(pos_idx: int, ovr: int) -> list[int]:
@@ -671,7 +776,7 @@ def apply_daily_plan(
                 if ei is not None and pr[ei] == 0:
                     pr[ei] = 1
             prec.pos_ratings = pr
-            prec.abilities = synth_fl27_abilities(row.pos_idx, row.est_ovr)
+            prec.abilities = synth_abilities(db, row.pos_idx, row.est_ovr, prec.height, prec.age, row.live.name)
             session.mark_player_modified(pid)
 
         # Nationality from the source, always (players created earlier kept the template's, e.g. Afghanistan)

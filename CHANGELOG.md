@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.32
+- **Daily Updater: new rating model, calibrated on EA FC 26.** Players that the game does not have (or free agents reused for them) used to get `0.55 x squad average + 0.45 x a value bracket`, so a 200 M player and a 80 M one came out the same and nobody passed ~88. Now:
+  1. The Transfermarkt market value gives a FIFA-scale overall (log scale: 0.1 M = 58, 1 M = 68, 10 M = 78, 70 M = 87, 200 M = 91, for a 24-28 year old), plus up to +6 for players over 28 (Kane 32 at 65 M = 90) and +2.5 for keepers. The FotMob season rating, when there is one, adds or takes up to 4 (3 per point from 7.0). Checked against 33 EA FC 26 ratings sent by Javier (Mbappé, Haaland, Kane, Pedri, Rodri, Van Dijk, Courtois...): mean error about 1.5.
+  2. FIFA scale to FL scale: FL squeezes the range (its club players average 74.9; the same references average 84.2 outfield and 90.8 in goal), so FL = 74.9 + 0.40 x (FIFA - 66), keepers 78 + 0.6 x (FIFA - 66). A 200 M striker gets 85-86, a 1.5 M Colo-Colo midfielder 76, a 0.3 M Primera B forward 74.
+  3. Abilities: instead of the same flat numbers for everyone, a new player copies the profile of a real FL player with the same position and a similar level, height and age, moved to the wanted overall. A short winger gets speed and dribbling, a tall centre-back heading and jump, in FL's own proportions.
+  The division fit of 0.1.31 still runs afterwards. Players the game already has keep their FL abilities as before. Not yet verified in game.
+
 ## 0.1.31
 - **Daily Updater: top clubs keep their ratings.** In 0.1.30 *Own league (auto)* pulled a club down to the strongest other club of its league, so PSG (3.5 above the rest of Ligue 1 in FL), Bayern (3.2) or Real Madrid (0.7) would have lost points. Now, in its own league, a club is only moved when it is more than a division (4 OVR) outside the range of the other clubs. Checked on Javier's tables: PSG, Bayern, Real Madrid (Mbappé stays 83), Colo-Colo and the Primera B clubs are left as they are; *Level as* a league plus divisions below works as before (Colina 74.4 -> 69.4).
 
